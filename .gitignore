@@ -1,0 +1,28 @@
+# Sanal ortam
+.venv/
+venv/
+
+# Ham videolar ve uretilmis nokta dizileri cok buyuk, depoya girmez.
+# Klasor negasyonu (!.../) sart: olmazsa git dislanan klasore inmez ve
+# .gitkeep dosyalari korunamaz, yapi depoda kaybolur.
+data/raw/**
+!data/raw/**/
+!data/raw/**/.gitkeep
+data/processed/**
+!data/processed/**/
+!data/processed/**/.gitkeep
+
+# Egitilmis model agirliklari (buyuk dosyalar); secilen final model elle eklenir
+models/*.pt
+models/*.pth
+models/*.keras
+models/*.h5
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Isletim sistemi
+Thumbs.db
+desktop.ini

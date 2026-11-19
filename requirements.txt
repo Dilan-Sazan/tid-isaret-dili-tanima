@@ -1,0 +1,39 @@
+# ============================================================================
+# Ortam: Python 3.12, Windows 11
+# Surumler bilincli olarak sabitlenmistir; gerekcesi CLAUDE.md'de yazili.
+# ============================================================================
+
+# --- Nokta cikarma ---
+# mediapipe 0.10.21'de KALMAMIZ zorunlu, iki ayri sebeple:
+#  1) 0.10.30 ve sonrasi imzasiz libmediapipe.dll kullaniyor; Windows 11'in
+#     Akilli Uygulama Denetimi (Smart App Control) o dosyayi yuklemeyi
+#     reddediyor -> OSError WinError 4551. 0.10.21'in ikilisi engellenmiyor.
+#  2) 0.10.30 ve sonrasi eski mp.solutions.holistic arayuzunu kaldirdi.
+#     0.10.21 hem eski hem yeni (Tasks) API'yi barindiran son surum.
+mediapipe==0.10.21
+
+# mediapipe 0.10.21 "numpy<2" ve "protobuf<5" sart kosuyor; bu yuzden tum
+# yigin numpy 1.26 uzerine kuruldu. Projede numpy 2'ye ihtiyac duyan bir sey yok.
+numpy==1.26.4
+
+# DIKKAT: opencv-python YAZMIYORUZ. mediapipe zaten opencv-contrib-python
+# cekiyor; ikisini birden kurmak ayni "cv2" modulunun iki kopyasini olusturur
+# ve belirsiz davranislara yol acar. Tek paket yeterli, contrib surumu her seyi icerir.
+opencv-contrib-python==4.11.0.86
+
+# --- Derin ogrenme ---
+# Yerelde CPU surumu iner (Intel Arc GPU, CUDA yok). Colab'da GPU'lu surum hazir gelir.
+torch==2.15.0
+
+# --- Veri ve klasik ML ---
+pandas==2.3.3          # pandas 3.x numpy 2 ile geliyor; numpy 1.26 kisitimiz yuzunden 2.x'te kaliyoruz
+scikit-learn==1.9.1
+
+# --- Gorselleştirme ve arayuz ---
+matplotlib==3.11.2
+seaborn==0.13.2
+streamlit==1.60.0
+
+# --- Notebook ve ilerleme cubugu ---
+jupyter==1.1.1
+tqdm==4.70.1
