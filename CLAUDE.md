@@ -92,3 +92,42 @@ yönlendirmek. `src/test_mediapipe.py --sessiz` bunu yapar.
 
 Not: ölçüm sabit kareli bir test videosuyla yapıldı, yani takip algoritması için
 en kolay durum. Gerçek videolarda bir miktar daha yavaş olacaktır.
+
+## Veri kaynağı kararı (19 Kasım 2026)
+
+AUTSL iki yerden alınabiliyor; ikisi de ölçüldü:
+
+| Kaynak | İçerik | Boyut | Ölçülen hız | Süre |
+|---|---|---|---|---|
+| ChaLearn LAP (resmî) | RGB **+ derinlik**, bölünmüş, ZipCrypto şifreli | 22,66 GB | 0,19 MB/s | ~33 saat |
+| Hugging Face `aipieces/AUTSL` → `AUTSL.zip` | **sadece RGB**, tek parça, şifresiz | 13,21 GB | 4,8–5,1 MB/s | ~45 dk |
+
+**Ayna kullanılıyor**, ama körlemesine güvenilmedi. İndirmeden önce HTTP aralık
+istekleriyle zip'in yalnızca dosya dizini (4,5 MB) okunup doğrulandı:
+- train 28.142 / val 4.418 / test 3.742 = **36.302** video → resmî etiket
+  CSV'leriyle birebir aynı
+- **31 / 6 / 6 kişi**, bölümler arasında ortak kişi YOK (kişi bağımsızlık doğru)
+- 43 imzacının tamamı var, `_depth.mp4` hiç yok, şifreleme yok
+- Dört etiket CSV'si de arşivin içinde (`val_labels.csv` dahil)
+
+Tezde **atıf resmî AUTSL makalesine** verilir; ayna yalnızca indirme hızı için.
+Resmî adresler ve şifreler `src/veri_indir.py` başında kayıtlı (ChaLearn veri
+sayfalarında yazan eski IP 158.109.8.102 artık yanıt vermiyor, alan adı çalışıyor).
+
+**İndirme dersi:** Hugging Face'te 8 eş zamanlı bağlantı en hızlıydı (5,1 MB/s)
+ama sunucu bağlantıları kesip 197 parçanın 114'ünü yarım bıraktı. Kritik incelik:
+bağlantı yarıda kesilince Python'un `read()` fonksiyonu **hata fırlatmıyor, boş
+dönüyor** — yarım veri sessizce "bitmiş" görünüyor. Bu yüzden her parçadan sonra
+boyut denetimi, parça içi sürdürme ve artan beklemeli tekrar deneme şart.
+Varsayılan 4 bağlantı (4,8 MB/s, kararlı).
+
+## Gerçek zamanlı performans notu (kameradan ölçüldü)
+
+- Penceresiz, sadece nokta çıkarma: **25 kare/sn**
+- Pencere açık, iskelet çizimi ile: **15 kare/sn**
+
+Önemli sonuç: AUTSL videoları **30 FPS**, canlı kamera ~15 FPS. Model 30 FPS'lik
+dizilerle eğitilip 15 FPS'lik canlı veri görürse işaret yarı hızda görünür ve
+tanıma bozulur. Gerçek zamanlı kısımda kare zamanına göre yeniden örnekleme
+(ya da eğitimde hız artırma) ile çözülmeli. Bu, projenin atlanması kolay ama
+sonucu doğrudan etkileyen ayrıntısı.

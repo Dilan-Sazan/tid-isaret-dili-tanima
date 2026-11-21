@@ -26,3 +26,6 @@ __pycache__/
 # Isletim sistemi
 Thumbs.db
 desktop.ini
+
+# Nokta cikarma isinin gunlugu (zamanlanmis gorev buraya yazar)
+nokta_cikar_gunluk.txt
