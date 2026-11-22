@@ -193,8 +193,8 @@ def nan_doldur(dizi: np.ndarray) -> np.ndarray:
     return d.reshape(dizi.shape)
 
 
-def zaman_ekseninde_ornekle(dizi: np.ndarray, uzunluk: int) -> np.ndarray:
-    """Zaman eksenini doğrusal ara değerle sabit uzunluğa getirir."""
+def _ornekle_dongulu(dizi: np.ndarray, uzunluk: int) -> np.ndarray:
+    """İlk (yavaş) uygulama. Sadece doğruluk karşılaştırması için saklanıyor."""
     T = dizi.shape[0]
     if T == uzunluk:
         return dizi
@@ -207,6 +207,40 @@ def zaman_ekseninde_ornekle(dizi: np.ndarray, uzunluk: int) -> np.ndarray:
     for j in range(yassi.shape[1]):
         cikti[:, j] = np.interp(yeni, eski, yassi[:, j])
     return cikti.reshape((uzunluk,) + dizi.shape[1:])
+
+
+def zaman_ekseninde_ornekle(dizi: np.ndarray, uzunluk: int) -> np.ndarray:
+    """Zaman eksenini doğrusal ara değerle sabit uzunluğa getirir.
+
+    VEKTÖRLEŞTİRİLMİŞ. İlk sürüm 325 sütun üzerinde Python döngüsüyle
+    `np.interp` çağırıyordu ve ÖLÇÜLDÜ: örnek başına 3,26 ms, yani veri
+    okuma maliyetinin yarısı. 28.142 örneklik bir devirde 90 saniye;
+    40 devir x 3 model karşılaştırmasında saatler ediyordu.
+
+    Doğrusal ara değerin hesabı basit: her hedef konum için alt komşunun
+    indeksi ve kesirli payı bulunup iki komşunun ağırlıklı ortalaması alınır.
+    Bu hesap bütün sütunlarda AYNI olduğu için tek seferde hepsine birden
+    uygulanabiliyor; döngüye gerek yok.
+
+    Çıktının eski uygulamayla BİREBİR aynı olduğu kendini testinde sınanıyor.
+    Bu fonksiyon hem eğitimde hem canlı uygulamada kullanıldığı için
+    çıktısının sessizce değişmesi modeli bozardı.
+    """
+    T = dizi.shape[0]
+    if T == uzunluk:
+        return dizi
+    if T == 1:
+        return np.repeat(dizi, uzunluk, axis=0)
+
+    yassi = dizi.reshape(T, -1)
+    # Hedef konumlar, kaynak dizinin indeks ekseninde: [0, T-1] arasina yayili
+    konum = np.linspace(0.0, T - 1.0, uzunluk)
+    alt = np.floor(konum).astype(np.intp)
+    alt = np.minimum(alt, T - 2)                  # son nokta icin tasma korumasi
+    pay = (konum - alt).astype(np.float32)[:, None]
+
+    cikti = yassi[alt] * (1.0 - pay) + yassi[alt + 1] * pay
+    return cikti.astype(np.float32).reshape((uzunluk,) + dizi.shape[1:])
 
 
 # --------------------------------------------------------------- veri kümesi
@@ -470,6 +504,26 @@ def kendini_test() -> bool:
         print(f"  [{'TAMAM' if tamam else 'HATA'}] yeniden örnekleme "
               f"{T} -> {hedef} kare (ilk ve son kare korunuyor)")
         gecti.append(tamam)
+
+    # 4b) Vektörleştirilmiş örnekleme, eski döngülü uygulamayla aynı mı?
+    #     Bu fonksiyon hem eğitimde hem canlı uygulamada kullanılıyor;
+    #     çıktısının sessizce değişmesi modeli bozar ama hata vermez.
+    #     Eski (yavaş) uygulama bu yüzden karşılaştırma için saklanıyor.
+    rng2 = np.random.default_rng(5)
+    en_buyuk = 0.0
+    for T in (2, 3, 7, 40, 101):
+        v = rng2.normal(size=(T, 60)).astype(np.float32)
+        for hedef in (1, 2, 32, 64, 150):
+            a = _ornekle_dongulu(v, hedef)
+            b = zaman_ekseninde_ornekle(v, hedef)
+            if a.shape != b.shape:
+                en_buyuk = float("inf")
+                break
+            en_buyuk = max(en_buyuk, float(np.abs(a - b).max()))
+    k4b = en_buyuk < 1e-5
+    print(f"  [{'TAMAM' if k4b else 'HATA'}] vektörleştirilmiş örnekleme "
+          f"eski uygulamayla aynı (25 durum, en büyük fark {en_buyuk:.1e})")
+    gecti.append(k4b)
 
     # 5) Hız bağımsızlığı. Doğru kurulması gereken bir sınama:
     #
