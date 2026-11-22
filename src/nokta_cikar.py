@@ -73,7 +73,10 @@ from pathlib import Path
 
 import numpy as np
 
-sys.stdout.reconfigure(encoding="utf-8")
+# Konsolsuz calistirmada (pythonw, zamanlanmis gorev) sys.stdout None olabilir;
+# korumasiz reconfigure cagrisi orada AttributeError atar ve isci surecler coker.
+if sys.stdout is not None:
+    sys.stdout.reconfigure(encoding="utf-8")
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
 HAM = PROJE_KOK / "data" / "raw"
@@ -502,6 +505,55 @@ def kendini_test() -> bool:
 
 # --------------------------------------------------------------- ana akış
 
+def gunluge_yonlendir(yol: str) -> None:
+    """Cikti ve hata akisini dosyaya yonlendirir (isletim sistemi seviyesinde).
+
+    Konsolsuz calistirmada (pythonw.exe) sys.stdout ve sys.stderr yoktur, ">"
+    ile kabuk yonlendirmesi de yapilamaz. Bu fonksiyon dosya tanimlayicilarini
+    (fd 1 ve 2) dogrudan dosyaya baglar. Python'un print cagrilari da,
+    MediaPipe'in C++ katmanindan gelen uyarilar da ayni dosyaya duser.
+
+    Neden pythonw: is bes kez Ctrl+C / konsol kapanma olayiyla oldu
+    (0xC000013A). Konsolu olmayan surece konsol sinyali gonderilemez.
+    """
+    import io
+    dosya = open(yol, "ab", buffering=0)
+    os.dup2(dosya.fileno(), 1)
+    os.dup2(dosya.fileno(), 2)
+    sys.stdout = io.TextIOWrapper(io.FileIO(1, "wb", closefd=False),
+                                  encoding="utf-8", errors="replace",
+                                  write_through=True)
+    sys.stderr = io.TextIOWrapper(io.FileIO(2, "wb", closefd=False),
+                                  encoding="utf-8", errors="replace",
+                                  write_through=True)
+
+
+def ctrl_c_bagisikligi() -> bool:
+    """Sureci Ctrl+C / Ctrl+Break sinyallerine karsi bagisik yapar (yalniz Windows).
+
+    Neden gerekli: bu is 14 saat suruyor ve dort kez yarida oldu. Dorduncusunde
+    Gorev Zamanlayici'nin kaydettigi sonuc kodu sebebi gosterdi:
+    3221225786 = 0xC000013A = STATUS_CONTROL_C_EXIT, yani surece Ctrl+C geldi.
+    Windows'ta ayni konsola bagli butun surecler bu sinyali alir; baska bir
+    terminal komutu bitince uzun suren is de birlikte oluyordu.
+
+    SetConsoleCtrlHandler(None, TRUE) cagrisi, sureci ve ondan dogan isci
+    surecleri bu sinyali YOK SAYACAK hale getirir.
+
+    DIKKAT: bu acikken is Ctrl+C ile durdurulamaz. Bu yuzden varsayilan olarak
+    KAPALI; sadece --kesintisiz verildiginde devreye girer (zamanlanmis gorev
+    boyle cagiriyor). Durdurmak icin:  schtasks /End /TN TID_nokta_cikar
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        # ikinci arguman TRUE: "Ctrl olaylarini yok say"
+        return bool(ctypes.windll.kernel32.SetConsoleCtrlHandler(None, True))
+    except Exception:
+        return False
+
+
 def main() -> None:
     c = argparse.ArgumentParser(
         description="AUTSL videolarından MediaPipe noktalarını çıkarır")
@@ -524,9 +576,29 @@ def main() -> None:
                    help="En fazla kaç video işlensin (deneme için)")
     c.add_argument("--bastan", action="store_true",
                    help="Zaten işlenmiş videoları da yeniden işle")
+    c.add_argument("--gunluk", type=str, default=None,
+                   help="Cikti ve hatalari bu dosyaya yonlendir "
+                        "(konsolsuz calistirma icin sart: pythonw.exe)")
+    c.add_argument("--kesintisiz", action="store_true",
+                   help="Ctrl+C sinyallerini yok say (uzun toplu islerde kazara "
+                        "kesilmeyi onler). Durdurmak icin sureci sonlandirmak gerekir")
     c.add_argument("--kendini-test", action="store_true",
                    help="Normalizasyon fonksiyonunu sına (veri gerekmez)")
     arg = c.parse_args()
+
+    if arg.gunluk:
+        gunluge_yonlendir(arg.gunluk)
+        cizgi = "=" * 66
+        simdi = time.strftime("%Y-%m-%d %H:%M:%S")
+        print(f"\n{cizgi}\n[baslangic] {simdi}  konsolsuz calistirma, "
+              f"cikti bu dosyaya yazilacak\n{cizgi}")
+
+    if arg.kesintisiz:
+        if ctrl_c_bagisikligi():
+            print("[bilgi] Ctrl+C bagisikligi acik. Durdurmak icin: "
+                  "schtasks /End /TN TID_nokta_cikar")
+        else:
+            print("[uyari] Ctrl+C bagisikligi kurulamadi, is kesilebilir.")
 
     if arg.kendini_test:
         sys.exit(0 if kendini_test() else 1)
