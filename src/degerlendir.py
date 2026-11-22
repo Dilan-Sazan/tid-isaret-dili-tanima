@@ -175,9 +175,10 @@ def degerlendir(arg) -> dict:
     RAPOR.mkdir(parents=True, exist_ok=True)
 
     gercek_siniflar = sorted(int(v) for v in kayit["sinif_eslem"].values())
-    ortak = dict(uzunluk=kayit.get("uzunluk", 48),
+    ortak = dict(uzunluk=kayit.get("uzunluk", 64),
                  uzunluk_yontemi=kayit.get("uzunluk_yontemi", "yeniden_ornekle"),
-                 siniflar=gercek_siniflar)
+                 siniflar=gercek_siniflar,
+                 paket=getattr(arg, "paket", False))
 
     if arg.kisi_ayir:
         from egit import kisiye_gore_ayir
@@ -371,6 +372,8 @@ def main() -> None:
                         "değerlendir (train hazır olmadığında)")
     c.add_argument("--dogrulama-orani", type=float, default=0.25)
     c.add_argument("--tohum", type=int, default=42)
+    c.add_argument("--paket", action="store_true",
+                   help="Tek tek .npy yerine paketten oku (Colab icin)")
     c.add_argument("--yigin", type=int, default=64)
     c.add_argument("--en-fazla-karisan", type=int, default=25)
     arg = c.parse_args()

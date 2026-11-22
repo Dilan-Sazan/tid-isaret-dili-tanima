@@ -246,7 +246,8 @@ def egit(arg) -> dict:
     ortak = dict(uzunluk=arg.uzunluk,
                  uzunluk_yontemi=arg.uzunluk_yontemi,
                  sinif_sayisi=arg.sinif_sayisi,
-                 en_az_el_orani=arg.en_az_el_orani)
+                 en_az_el_orani=arg.en_az_el_orani,
+                 paket=getattr(arg, "paket", False))
 
     artirici = Artirici(tohum=arg.tohum) if arg.artirma else None
 
@@ -397,7 +398,8 @@ def egit(arg) -> dict:
     return {"en_iyi": en_iyi, "devir": en_iyi_devir, "model_yol": str(model_yol)}
 
 
-def sizinti_testi(bolum: str = "val", sinif_sayisi: int = 20) -> bool:
+def sizinti_testi(bolum: str = "val", sinif_sayisi: int = 20,
+                  paket: bool = False) -> bool:
     """Artırmanın doğrulama kümesine SIZMADIĞINI kanıtlar.
 
     Niye kalıcı bir sınama: `Subset` alttaki veri kümesi nesnesini PAYLAŞIR.
@@ -411,7 +413,8 @@ def sizinti_testi(bolum: str = "val", sinif_sayisi: int = 20) -> bool:
     print("=" * 66)
     print("SIZINTI SINAMASI: artırma doğrulamaya karışıyor mu?")
     print("=" * 66)
-    ortak = dict(uzunluk=64, sinif_sayisi=sinif_sayisi, torch_dondur=False)
+    ortak = dict(uzunluk=64, sinif_sayisi=sinif_sayisi,
+                 paket=paket, torch_dondur=False)
     try:
         te = AutslVeriKumesi(bolum, artirici=_A(tohum=42), **ortak)
         td = AutslVeriKumesi(bolum, artirici=None, **ortak)
@@ -486,6 +489,9 @@ def main() -> None:
                    choices=["yeniden_ornekle", "doldur"])
     c.add_argument("--en-az-el-orani", type=float, default=0.0,
                    help="El bulunma oranı bu değerin altındaki videoları at")
+    c.add_argument("--paket", action="store_true",
+                   help="Tek tek .npy yerine paketten oku (Colab icin; "
+                        "bellek eslemeli, RAM'e almaz)")
     c.add_argument("--artirma", action="store_true",
                    help="Veri artırmayı aç (YALNIZCA eğitim kümesine uygulanır)")
     c.add_argument("--isci", type=int, default=0)
@@ -498,7 +504,8 @@ def main() -> None:
     arg = c.parse_args()
 
     if arg.sizinti_testi:
-        sys.exit(0 if sizinti_testi(arg.bolum, arg.sinif_sayisi or 20) else 1)
+        sys.exit(0 if sizinti_testi(arg.bolum, arg.sinif_sayisi or 20,
+                                    getattr(arg, 'paket', False)) else 1)
 
     egit(arg)
 

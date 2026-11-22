@@ -263,6 +263,8 @@ class AutslVeriKumesi:
                  varlik_ekle: bool = True,
                  en_az_el_orani: float = 0.0,
                  artirici=None,
+                 paket: bool = False,
+                 paket_bellege_al: bool = False,
                  torch_dondur: bool = True):
         if bolum not in ETIKET_DOSYASI:
             raise ValueError(f"bilinmeyen bölüm: {bolum}")
@@ -279,10 +281,25 @@ class AutslVeriKumesi:
         self.artirici = artirici
         self.torch_dondur = torch_dondur
 
-        klasor = ISLENMIS / bolum
-        if not klasor.exists():
-            raise FileNotFoundError(
-                f"{klasor} yok. Önce nokta çıkarma çalışmalı (src/nokta_cikar.py).")
+        # Iki okuma kipi: tek tek .npy dosyalari ya da tek paket.
+        # Paket kipi Colab icin: 36.302 kucuk dosyayi Drive'a yuklemek
+        # pratik degil. Paket BELLEK ESLEMELI aciliyor, yani 2,3 GB'lik
+        # train paketi RAM'e alinmiyor; sadece okunan dilimler sayfalaniyor.
+        # On isleme adimlari iki kipte de AYNI kod, yani sonuc degismiyor.
+        self.paket_modu = paket
+        self.paket_veri = None
+        self.paket_indeks: dict[str, tuple[int, int, int]] = {}
+
+        if paket:
+            from paketle import paketi_ac
+            self.paket_veri, self.paket_indeks = paketi_ac(
+                bolum, bellege_al=paket_bellege_al)
+        else:
+            klasor = ISLENMIS / bolum
+            if not klasor.exists():
+                raise FileNotFoundError(
+                    f"{klasor} yok. Önce nokta çıkarma çalışmalı "
+                    f"(src/nokta_cikar.py).")
 
         etiketler = etiketleri_oku(bolum)
         kalite = kalite_oku(bolum)
@@ -298,7 +315,12 @@ class AutslVeriKumesi:
         self.ornekler: list[tuple[Path, int]] = []
         self.atlanan = {"etiket_yok": 0, "sinif_disi": 0, "kalite": 0}
 
-        for yol in sorted(klasor.glob("*.npy")):
+        # Paket kipinde de ornekler (yol, sinif) ciftleri olarak tutuluyor;
+        # yol gercek bir dosya degil ama Path(ad).stem = ad oldugu icin
+        # kisi ayirma ve raporlama kodlari degismeden calisiyor.
+        kaynak = ([Path(a) for a in sorted(self.paket_indeks)] if paket
+                  else sorted(klasor.glob("*.npy")))
+        for yol in kaynak:
             ad = yol.stem
             if ad not in etiketler:
                 self.atlanan["etiket_yok"] += 1
@@ -327,7 +349,11 @@ class AutslVeriKumesi:
 
     def __getitem__(self, i: int):
         yol, gercek_sinif = self.ornekler[i]
-        dizi = np.load(yol).astype(np.float32)          # (T, P, 3), NaN'lı
+        if self.paket_modu:
+            b, u, _ = self.paket_indeks[yol.stem]
+            dizi = np.asarray(self.paket_veri[b:b + u], dtype=np.float32)
+        else:
+            dizi = np.load(yol).astype(np.float32)      # (T, P, 3), NaN'lı
 
         # 0) Artirma (varsa). Sirasi onemli: artirmadan SONRA varlik
         #    bayraklari cikariliyor, cunku parca dusurme artirmasi yeni NaN
@@ -394,7 +420,10 @@ class AutslVeriKumesi:
         """Kare başına sayı adedi. Bir örnek okumadan hesaplanır."""
         if not self.ornekler:
             return 0
-        nokta = np.load(self.ornekler[0][0], mmap_mode="r").shape[1]
+        if self.paket_modu:
+            nokta = int(self.paket_veri.shape[1])
+        else:
+            nokta = np.load(self.ornekler[0][0], mmap_mode="r").shape[1]
         if self.bacaklari_at:
             nokta -= len(BACAK)
         return nokta * 3 + (4 if self.varlik_ekle else 0)

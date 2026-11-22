@@ -104,66 +104,91 @@ def paketle(bolum: str, yarim: bool, sikistir: bool) -> Path | None:
     veri = np.concatenate(parcalar, axis=0)
     del parcalar
 
-    hedef = ISLENMIS / f"paket_{bolum}{'_f16' if yarim else ''}.npz"
-    kaydet = np.savez_compressed if sikistir else np.savez
-    kaydet(hedef,
-           veri=veri,
-           baslangic=np.array(baslangic, dtype=np.int64),
-           uzunluk=np.array(uzunluk, dtype=np.int32),
-           ad=np.array(adlar),
-           etiket=np.array(etiket_dizi, dtype=np.int32),
-           # Paketlemenin BASLADIGI an. Dogrulamada sart: paketleme 38 saniye
-           # suruyor ve dosya listesi basta aliniyor, paket dosyasi sonda
-           # yaziliyor. Paketin kendi mtime'ini olcut almak, paketleme
-           # SIRASINDA uretilen dosyalari "eksik" gosteriyordu.
-           paketleme_baslangici=np.array([t0_duvar], dtype=np.float64))
+    # BICIM: buyuk dizi ayri bir .npy, indeks ayri bir .npz.
+    # Sebebi bellek eslemesi (mmap): .npz icindeki dizi mmap'lenemez, once
+    # tamamen RAM'e acilir. Train paketi ~2,3 GB olacak; ne bu makinede
+    # (2 GB bos) ne de Colab'da bunu RAM'e almak istiyoruz. Ayri .npy
+    # mmap_mode="r" ile aciliyor ve sadece okunan dilim bellege giriyor.
+    # Sikistirmadan vazgecildi cunku olculen kazanc sadece 1,15 kattı ve
+    # sikistirilmis dizi mmap'lenemiyor.
+    ek = "_f16" if yarim else ""
+    veri_yol = ISLENMIS / f"paket_{bolum}{ek}_veri.npy"
+    indeks_yol = ISLENMIS / f"paket_{bolum}{ek}_indeks.npz"
+    np.save(veri_yol, veri)
+    np.savez(indeks_yol,
+             baslangic=np.array(baslangic, dtype=np.int64),
+             uzunluk=np.array(uzunluk, dtype=np.int32),
+             ad=np.array(adlar),
+             etiket=np.array(etiket_dizi, dtype=np.int32),
+             # Paketlemenin BASLADIGI an. Dogrulamada sart: paketleme 37
+             # saniye suruyor, dosya listesi basta aliniyor, paket sonda
+             # yaziliyor. Paketin mtime'ini olcut almak, paketleme SIRASINDA
+             # uretilen dosyalari yanlislikla "eksik" gosteriyordu.
+             paketleme_baslangici=np.array([t0_duvar], dtype=np.float64))
+    hedef = veri_yol
 
     gecen = time.perf_counter() - t0
-    paket_boyut = hedef.stat().st_size
+    paket_boyut = veri_yol.stat().st_size + indeks_yol.stat().st_size
     print(f"  dizi şekli  : {veri.shape}  ({veri.dtype})")
     print(f"  ham toplam  : {insan(ham_boyut)}  ({len(dosyalar)} dosya)")
-    print(f"  paket       : {insan(paket_boyut)}  (1 dosya)  "
-          f"-> {ham_boyut/max(paket_boyut,1):.2f}x küçülme")
+    print(f"  paket       : {insan(paket_boyut)}  (2 dosya: veri + indeks)")
     print(f"  süre        : {gecen:.1f} saniye")
-    print(f"  yazıldı     : {hedef.name}")
+    print(f"  yazıldı     : {veri_yol.name} + {indeks_yol.name}")
     return hedef
 
 
-def paketi_ac(yol: Path) -> dict:
-    """Paketi okuyup video adından diziye eşleme döndürür."""
-    with np.load(yol, allow_pickle=False) as p:
-        veri = p["veri"]
-        baslangic = p["baslangic"]
-        uzunluk = p["uzunluk"]
-        adlar = p["ad"]
-        etiketler = p["etiket"]
-    return {ad: (veri[b:b + u], int(e))
-            for ad, b, u, e in zip(adlar, baslangic, uzunluk, etiketler)}
+def paket_yollari(bolum: str, yarim: bool = False) -> tuple[Path, Path]:
+    ek = "_f16" if yarim else ""
+    return (ISLENMIS / f"paket_{bolum}{ek}_veri.npy",
+            ISLENMIS / f"paket_{bolum}{ek}_indeks.npz")
+
+
+def paketi_ac(bolum: str, yarim: bool = False, bellege_al: bool = False):
+    """Paketi açar. Dönüş: (veri dizisi, ad -> (baslangic, uzunluk, etiket)).
+
+    Varsayılan olarak BELLEK ESLEMESI kullanılıyor (mmap_mode="r"): dizinin
+    tamamı RAM'e alınmıyor, sadece okunan dilimler sayfalanıyor. Train paketi
+    ~2,3 GB olacağı için bu şart. `bellege_al=True` tamamını RAM'e alır;
+    bolca RAM varsa (Colab) biraz daha hızlı olur.
+    """
+    veri_yol, indeks_yol = paket_yollari(bolum, yarim)
+    if not veri_yol.exists() or not indeks_yol.exists():
+        raise FileNotFoundError(
+            f"Paket bulunamadı: {veri_yol.name} / {indeks_yol.name}. "
+            f"Önce: python src/paketle.py --bolum {bolum}")
+
+    veri = np.load(veri_yol, mmap_mode=None if bellege_al else "r")
+    with np.load(indeks_yol, allow_pickle=False) as p:
+        indeks = {str(ad): (int(b), int(u), int(e))
+                  for ad, b, u, e in zip(p["ad"], p["baslangic"],
+                                         p["uzunluk"], p["etiket"])}
+    return veri, indeks
 
 
 def dogrula(bolum: str, yarim: bool) -> bool:
     """Paketten çıkan diziler orijinal .npy dosyalarıyla aynı mı?"""
-    yol = ISLENMIS / f"paket_{bolum}{'_f16' if yarim else ''}.npz"
-    if not yol.exists():
-        print(f"[hata] paket yok: {yol.name}")
+    veri_yol, indeks_yol = paket_yollari(bolum, yarim)
+    if not veri_yol.exists():
+        print(f"[hata] paket yok: {veri_yol.name}")
         return False
 
     print("=" * 66)
-    print(f"DOĞRULAMA: {yol.name}")
+    print(f"DOĞRULAMA: {veri_yol.name}")
     print("=" * 66)
     t0 = time.perf_counter()
-    paket = paketi_ac(yol)
-    print(f"  paket açıldı: {len(paket)} video, {time.perf_counter()-t0:.1f} saniye")
+    veri, paket = paketi_ac(bolum, yarim)
+    print(f"  paket açıldı: {len(paket)} video, "
+          f"{time.perf_counter()-t0:.2f} saniye (bellek eşlemeli)")
 
     # Paketlemeden SONRA uretilen dosyalari "eksik" saymamak gerekiyor.
     # Nokta cikarma isi arka planda surerken paketlersek dosya sayisi
     # paketleme ile dogrulama arasinda artiyor; ilk surum bunu "PAKET BOZUK"
     # diye raporladi ve yanlis alarmdi. Paketin yazilma zamani olcut olarak
     # kullaniliyor: ondan sonra olusan dosyalar yeni, eksik degil.
-    with np.load(yol, allow_pickle=False) as _p:
+    with np.load(indeks_yol, allow_pickle=False) as _p:
         paket_zamani = (float(_p["paketleme_baslangici"][0])
                         if "paketleme_baslangici" in _p.files
-                        else yol.stat().st_mtime)
+                        else indeks_yol.stat().st_mtime)
     dosyalar = sorted((ISLENMIS / bolum).glob("*.npy"))
     eksik, yeni_gelen = [], []
     for y in dosyalar:
@@ -190,7 +215,8 @@ def dogrula(bolum: str, yarim: bool) -> bool:
     for i in ornek:
         y = paketli_dosyalar[int(i)]
         orijinal = np.load(y)
-        paketli = paket[y.stem][0]
+        b, u, _ = paket[y.stem]
+        paketli = veri[b:b + u]
         if orijinal.shape != paketli.shape:
             sekil_hata += 1
             continue
