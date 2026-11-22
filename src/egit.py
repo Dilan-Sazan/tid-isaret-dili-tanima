@@ -60,6 +60,7 @@ import torch                                               # noqa: E402
 import torch.nn as nn                                      # noqa: E402
 from torch.utils.data import DataLoader, Subset            # noqa: E402
 
+from artirma import Artirici                                        # noqa: E402
 from modeller import ONERILEN_LR, model_olustur, parametre_sayisi   # noqa: E402
 from veri_kumesi import AutslVeriKumesi, sinif_adlari                # noqa: E402
 
@@ -247,10 +248,21 @@ def egit(arg) -> dict:
                  sinif_sayisi=arg.sinif_sayisi,
                  en_az_el_orani=arg.en_az_el_orani)
 
+    artirici = Artirici(tohum=arg.tohum) if arg.artirma else None
+
     if arg.kisi_ayir:
-        tam = AutslVeriKumesi(arg.bolum, **ortak)
-        egitim, dogrulama, e_kisi, d_kisi = kisiye_gore_ayir(
-            tam, arg.dogrulama_orani, arg.tohum)
+        # DIKKAT: Subset altindaki veri kumesi nesnesi PAYLASILIR. Tek nesne
+        # uzerinden bolersek artirma dogrulamaya da sizar ve olcum bozulur.
+        # Bu yuzden ayni bolum iki AYRI nesne olarak aciliyor: biri artirmali
+        # (egitim), biri artirmasiz (dogrulama). Indeksler ayni siralamadan
+        # geldigi icin kisi ayrimi bozulmuyor.
+        tam_egitim = AutslVeriKumesi(arg.bolum, artirici=artirici, **ortak)
+        tam_dogrulama = AutslVeriKumesi(arg.bolum, artirici=None, **ortak)
+        tam = tam_egitim
+        e_alt, d_alt, e_kisi, d_kisi = kisiye_gore_ayir(
+            tam_egitim, arg.dogrulama_orani, arg.tohum)
+        egitim = e_alt
+        dogrulama = Subset(tam_dogrulama, d_alt.indices)
         sinif_adedi = tam.sinif_adedi
         oznitelik = tam.oznitelik_boyutu
         sinif_eslem = tam.ters_eslem
@@ -262,8 +274,8 @@ def egit(arg) -> dict:
               f"({len(dogrulama)} örnek, %{len(dogrulama)/_t*100:.0f})")
         print("       (rastgele bölme kişi bağımsızlığını bozardı)")
     else:
-        egitim_tam = AutslVeriKumesi("train", **ortak)
-        dogrulama_tam = AutslVeriKumesi("val", **ortak)
+        egitim_tam = AutslVeriKumesi("train", artirici=artirici, **ortak)
+        dogrulama_tam = AutslVeriKumesi("val", artirici=None, **ortak)
         # Sınıf eşlemeleri aynı olmak ZORUNDA, yoksa etiketler kayar
         if egitim_tam.sinif_eslem != dogrulama_tam.sinif_eslem:
             ortak_siniflar = sorted(set(egitim_tam.sinif_eslem) &
@@ -272,8 +284,8 @@ def egit(arg) -> dict:
                   f"{len(ortak_siniflar)} ortak sınıfla devam ediliyor")
             ortak["siniflar"] = ortak_siniflar
             ortak.pop("sinif_sayisi", None)
-            egitim_tam = AutslVeriKumesi("train", **ortak)
-            dogrulama_tam = AutslVeriKumesi("val", **ortak)
+            egitim_tam = AutslVeriKumesi("train", artirici=artirici, **ortak)
+            dogrulama_tam = AutslVeriKumesi("val", artirici=None, **ortak)
         egitim, dogrulama = egitim_tam, dogrulama_tam
         sinif_adedi = egitim_tam.sinif_adedi
         oznitelik = egitim_tam.oznitelik_boyutu
@@ -298,6 +310,7 @@ def egit(arg) -> dict:
     planlayici = torch.optim.lr_scheduler.ReduceLROnPlateau(
         iyilestirici, mode="max", factor=0.5, patience=max(2, arg.sabir // 3))
 
+    print(f"[artırma] {artirici.ozet() if artirici else 'kapalı'}")
     print(f"[model] {arg.model}  {parametre_sayisi(model):,} parametre")
     print(f"        öznitelik {oznitelik}, sınıf {sinif_adedi}, cihaz {cihaz}")
     print(f"        lr {lr:.0e} (mimariye göre ölçülmüş değer), "
@@ -384,6 +397,65 @@ def egit(arg) -> dict:
     return {"en_iyi": en_iyi, "devir": en_iyi_devir, "model_yol": str(model_yol)}
 
 
+def sizinti_testi(bolum: str = "val", sinif_sayisi: int = 20) -> bool:
+    """Artırmanın doğrulama kümesine SIZMADIĞINI kanıtlar.
+
+    Niye kalıcı bir sınama: `Subset` alttaki veri kümesi nesnesini PAYLAŞIR.
+    Tek nesne üzerinden bölüp ona artırıcı verirsek artırma doğrulamaya da
+    uygulanır; ölçüm her değerlendirmede farklı veri gördüğü için gürültülü
+    ve karşılaştırılamaz olur. Hata sessizdir: program çalışır, sayı üretir,
+    sadece sayı yanlıştır. Bütün tez sonuçlarını geçersiz kılabilecek türden
+    bir hata olduğu için sınaması kodda duruyor.
+    """
+    from artirma import Artirici as _A
+    print("=" * 66)
+    print("SIZINTI SINAMASI: artırma doğrulamaya karışıyor mu?")
+    print("=" * 66)
+    ortak = dict(uzunluk=48, sinif_sayisi=sinif_sayisi, torch_dondur=False)
+    try:
+        te = AutslVeriKumesi(bolum, artirici=_A(tohum=42), **ortak)
+        td = AutslVeriKumesi(bolum, artirici=None, **ortak)
+    except FileNotFoundError as hata:
+        print(f"  [atla] {hata}")
+        return True
+
+    e_alt, d_alt, e_kisi, d_kisi = kisiye_gore_ayir(te, 0.25, 42)
+    egitim, dogrulama = e_alt, Subset(td, d_alt.indices)
+    sonuc = []
+
+    x1, _ = dogrulama[0]
+    x2, _ = dogrulama[0]
+    k = bool(np.allclose(x1, x2))
+    print(f"  [{'TAMAM' if k else 'HATA'}] doğrulama tekrar okumada "
+          f"DEĞİŞMİYOR (fark {np.abs(x1 - x2).max():.1e})")
+    sonuc.append(k)
+
+    y1, _ = egitim[0]
+    y2, _ = egitim[0]
+    k = not np.allclose(y1, y2)
+    print(f"  [{'TAMAM' if k else 'HATA'}] eğitim tekrar okumada DEĞİŞİYOR "
+          f"(artırma gerçekten çalışıyor, fark {np.abs(y1 - y2).max():.2f})")
+    sonuc.append(k)
+
+    ek = {te.ornekler[i][0].stem.split("_")[0] for i in e_alt.indices}
+    dk = {td.ornekler[i][0].stem.split("_")[0] for i in d_alt.indices}
+    k = not (ek & dk)
+    print(f"  [{'TAMAM' if k else 'HATA'}] kişi çakışması yok "
+          f"(eğitim {sorted(ek)}, doğrulama {sorted(dk)})")
+    sonuc.append(k)
+
+    kayma = [i for i in d_alt.indices if te.ornekler[i][0] != td.ornekler[i][0]]
+    k = not kayma
+    print(f"  [{'TAMAM' if k else 'HATA'}] iki nesnede indeksler aynı dosyayı "
+          f"gösteriyor ({len(kayma)} kayma)")
+    sonuc.append(k)
+
+    print("-" * 66)
+    hepsi = all(sonuc)
+    print("SONUÇ: " + ("sızıntı yok." if hepsi else "SIZINTI VAR, sonuçlar güvenilmez."))
+    return hepsi
+
+
 def main() -> None:
     c = argparse.ArgumentParser(description="İşaret tanıma modeli eğitimi")
     c.add_argument("--model", default="lstm",
@@ -414,12 +486,19 @@ def main() -> None:
                    choices=["yeniden_ornekle", "doldur"])
     c.add_argument("--en-az-el-orani", type=float, default=0.0,
                    help="El bulunma oranı bu değerin altındaki videoları at")
+    c.add_argument("--artirma", action="store_true",
+                   help="Veri artırmayı aç (YALNIZCA eğitim kümesine uygulanır)")
     c.add_argument("--isci", type=int, default=0)
     c.add_argument("--tohum", type=int, default=42)
     c.add_argument("--deneme", action="store_true",
                    help="Hızlı duman testi: 2 devir, az yığın")
     c.add_argument("--deneme-yigin", type=int, default=5)
+    c.add_argument("--sizinti-testi", action="store_true",
+                   help="Artırmanın doğrulamaya sızmadığını sına ve çık")
     arg = c.parse_args()
+
+    if arg.sizinti_testi:
+        sys.exit(0 if sizinti_testi(arg.bolum, arg.sinif_sayisi or 20) else 1)
 
     egit(arg)
 

@@ -165,3 +165,49 @@ gerçek veride sınırda kalmamak adına 5e-4 seçildi).
 **Dikkat havuzlaması** varsayılan: bir işaretin ayırt edici anı genelde dizinin
 ortasında, başı ve sonu elin hazırlık/dinlenme konumu. Düz ortalama hazırlık
 karelerini eşit ağırlıkla sayardı. Maliyeti d+1 parametre.
+
+## Veri artırma: plandaki iki madde ölçümle elendi (22 Kasım 2026)
+
+Plan "döndürme, ölçekleme, hız değiştirme, aynalama" diyordu. Her birinin
+gerçekten etkili olup olmadığı gerçek bir val videosunda, **normalizasyon ve
+48 kareye örnekleme sonrası** ölçüldü:
+
+| Artırma | Ölçülen fark | Karar |
+|---|---|---|
+| aynalama | 2,48 | **uygulanıyor** |
+| zaman bükmesi (düzgün olmayan) | 2,16 | **uygulanıyor** |
+| parça düşürme | 0,75 | **uygulanıyor** (ek) |
+| döndürme 12° | 0,72 | **uygulanıyor** |
+| gürültü 0,02 | 0,08 | **uygulanıyor** (ek) |
+| ölçekleme 1,5× | 7×10⁻⁷ | **elendi** |
+| kaydırma | 5×10⁻⁷ | **elendi** |
+| düzgün hız değişimi | 0,03* | **elendi** |
+
+Ölçekleme ve kaydırma etkisiz, çünkü **normalizasyonun kendisi** konum ve ölçek
+bilgisini zaten siliyor — aynı şeyi iki kez yapmak modele yeni bir şey
+göstermez, sadece eğitimi yavaşlatır.
+
+(*) Düzgün hız değişimi ham veride 0,12 fark veriyor ama bu farkın dörtte üçü
+titrek veride iki kez ara değer hesaplamanın artefaktı; titreme giderilince
+0,03'e düşüyor. Zaman bükmesi düzleştirmeden sonra da 2,18 kalıyor. Yani doğru
+artırma "hızı değiştir" değil, **işaretin bir kısmını hızlandırıp bir kısmını
+yavaşlatmak** — sabit uzunluğa örnekleme düzgün hız değişimini siliyor, düzgün
+olmayan bükmeyi silmiyor.
+
+**Ölçüme dayanan iki ek artırma:** kalite ölçümü el tespitinin kişiye göre
+değiştiğini gösterdi (signer11 %97,9, signer16 %77,9). Model hiç görmediği bir
+kişide daha gürültülü ve eksik tespitle karşılaşacak. `gürültü` ve
+`parça düşürme` bunu taklit ediyor.
+
+**Aynalamanın püf noktası:** görüntü aynalanınca fiziksel sol el sağ el
+konumuna geçer. Sadece x'i çevirmek yetmez — sol/sağ el blokları yer
+değiştirmek, vücut ve dudak noktaları simetri eşlerine göre yeniden
+sıralanmak zorunda. Vücut eşlemesi MediaPipe nokta adlarından türetildi;
+dudak eşlemesi için isim olmadığı için 9.182 gerçek kareden ortalama şekil
+çıkarılıp optimal atama (Hungarian) ile hesaplandı. İkisi de "iki kez uygula
+= birim" sınamasından geçti.
+
+**Artırma YALNIZCA eğitim kümesine uygulanır.** `Subset` alttaki veri kümesi
+nesnesini paylaştığı için bu kolayca sızabilecek, sessiz ve bütün sonuçları
+geçersiz kılacak bir hata. `egit.py --sizinti-testi` bunu kalıcı olarak
+sınıyor: doğrulama tekrar okumada değişmemeli, eğitim değişmeli.

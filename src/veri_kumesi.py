@@ -223,6 +223,7 @@ class AutslVeriKumesi:
                  normalize: bool = True,
                  varlik_ekle: bool = True,
                  en_az_el_orani: float = 0.0,
+                 artirici=None,
                  torch_dondur: bool = True):
         if bolum not in ETIKET_DOSYASI:
             raise ValueError(f"bilinmeyen bölüm: {bolum}")
@@ -233,6 +234,10 @@ class AutslVeriKumesi:
         self.bacaklari_at = bacaklari_at
         self.normalize = normalize
         self.varlik_ekle = varlik_ekle
+        # Artirici YALNIZCA egitim kumesine verilmeli. Dogrulama/test setine
+        # artirma uygulamak olcumu gurultulu ve karsilastirilamaz yapar:
+        # her degerlendirmede farkli bir veri gormus olurduk.
+        self.artirici = artirici
         self.torch_dondur = torch_dondur
 
         klasor = ISLENMIS / bolum
@@ -284,6 +289,12 @@ class AutslVeriKumesi:
     def __getitem__(self, i: int):
         yol, gercek_sinif = self.ornekler[i]
         dizi = np.load(yol).astype(np.float32)          # (T, P, 3), NaN'lı
+
+        # 0) Artirma (varsa). Sirasi onemli: artirmadan SONRA varlik
+        #    bayraklari cikariliyor, cunku parca dusurme artirmasi yeni NaN
+        #    uretiyor ve modelin o eksikligi gormesi gerekiyor.
+        if self.artirici is not None:
+            dizi = self.artirici(dizi)
 
         # 1) Varlık bayrakları: NaN doldurmadan ÖNCE çıkarılmalı
         bayrak = varlik_bayraklari(dizi) if self.varlik_ekle else None
@@ -361,6 +372,8 @@ class AutslVeriKumesi:
         print(f"  dizi uzunluğu     : {self.uzunluk} "
               f"({self.uzunluk_yontemi})")
         print(f"  atlananlar        : {self.atlanan}")
+        print(f"  artırma           : "
+              f"{self.artirici.ozet() if self.artirici else 'kapalı'}")
 
         if not self.ornekler:
             return
