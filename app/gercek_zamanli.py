@@ -1,0 +1,438 @@
+"""
+Gerçek zamanlı Türk İşaret Dili tanıma
+======================================
+
+Kullanım
+--------
+  # Kamerayla canlı tanıma
+  .venv\\Scripts\\python app\\gercek_zamanli.py --model models\\lstm_20sinif_kisiayir_en_iyi.pt
+
+  # Pencere açmadan hız ölçümü (15 saniye)
+  .venv\\Scripts\\python app\\gercek_zamanli.py --model ... --penceresiz --sure 15
+
+  # Eğitimdeki ön işlemeyle BİREBİR aynı mı? (model gerekmez)
+  .venv\\Scripts\\python app\\gercek_zamanli.py --tutarlilik-testi
+
+Üç tasarım kararı ve gerekçeleri
+--------------------------------
+
+1. PENCERE SANİYEYLE TANIMLI, KARE SAYISIYLA DEĞİL.
+   Ölçtük: bu makinede kamera çizimle ~15, çizimsiz ~25 kare/saniye veriyor;
+   AUTSL videoları ise 30 FPS. Pencereyi "son 48 kare" diye tanımlasaydık, 15
+   FPS'te 3,2 saniyelik, 30 FPS'te 1,6 saniyelik bir aralığa bakardık - yani
+   aynı işaret farklı hızda görünürdü ve model şaşırırdı.
+   Pencere "son 2 saniye" diye tanımlanıp sabit 48 kareye yeniden örnekleniyor.
+   Kamera kaç FPS verirse versin modele giden dizi aynı: eğitimdekiyle aynı.
+
+2. ÖN İŞLEME EĞİTİMLE AYNI FONKSİYONLARI KULLANIYOR.
+   Normalizasyon, NaN doldurma, varlık bayrakları ve yeniden örnekleme
+   `src/` içindeki aynı fonksiyonlardan geliyor; burada kopyalanmış bir ikinci
+   uygulama YOK. Sebebi: eğitim ve çıkarım ön işlemesi arasındaki en küçük
+   fark sessizce doğruluğu yok eder, hata mesajı vermez. `--tutarlilik-testi`
+   bunu ayrıca kanıtlıyor.
+
+3. HAREKET EŞİĞİ: kişi hareketsizken tahmin yapılmıyor.
+   Kayan pencere her an bir sınıf üretir; kişi elini indirip beklediğinde de
+   üretir ve ekranda rastgele kelimeler akar. Elin hareket enerjisi eşiğin
+   altındaysa "bekleniyor" yazılıyor.
+   Not: bu gerçek bir işaret sınırı belirleme (segmentasyon) çözümü DEĞİL,
+   pratik bir kapı. Sürekli işaret dilinde işaretin nerede başlayıp bittiğini
+   bulmak başlı başına bir problem ve bu projenin kapsamı dışında (izole
+   kelime tanıma yapıyoruz).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+import time
+import warnings
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+
+PROJE_KOK = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJE_KOK / "src"))
+
+os.environ.setdefault("GLOG_minloglevel", "2")
+
+import cv2                                                      # noqa: E402
+import torch                                                    # noqa: E402
+
+from nokta_cikar import normalize_et                             # noqa: E402
+from veri_kumesi import (BACAK, nan_doldur, sinif_adlari,        # noqa: E402
+                         varlik_bayraklari, zaman_ekseninde_ornekle)
+from modeller import model_olustur                               # noqa: E402
+
+if sys.stdout is not None:
+    sys.stdout.reconfigure(encoding="utf-8")
+
+import mediapipe as mp                                           # noqa: E402
+
+mp_holistic = mp.solutions.holistic
+mp_cizim = mp.solutions.drawing_utils
+mp_stil = mp.solutions.drawing_styles
+
+VUCUT_SAYISI, EL_SAYISI, YUZ_SAYISI = 33, 21, 468
+
+
+# --------------------------------------------------------------- ön işleme
+
+def dudak_indeksleri() -> list[int]:
+    return sorted({i for b in mp.solutions.face_mesh_connections.FACEMESH_LIPS
+                   for i in b})
+
+
+def kareyi_cevir(sonuc, yuz_ind: list[int]) -> np.ndarray:
+    """MediaPipe sonucunu (115, 3) diziye çevirir; eksikler NaN.
+
+    nokta_cikar.py'deki `_kareyi_cevir` ile AYNI sırayı üretmek zorunda:
+    vücut (33), sol el (21), sağ el (21), dudak (40).
+    """
+    def al(liste, beklenen, indeksler=None):
+        if liste is None:
+            adet = len(indeksler) if indeksler is not None else beklenen
+            return np.full((adet, 3), np.nan, dtype=np.float32)
+        ham = np.array([[n.x, n.y, n.z] for n in liste.landmark], dtype=np.float32)
+        return ham[indeksler] if indeksler is not None else ham
+
+    return np.concatenate([
+        al(sonuc.pose_landmarks, VUCUT_SAYISI),
+        al(sonuc.left_hand_landmarks, EL_SAYISI),
+        al(sonuc.right_hand_landmarks, EL_SAYISI),
+        al(sonuc.face_landmarks, YUZ_SAYISI, yuz_ind),
+    ], axis=0)
+
+
+def pencereyi_hazirla(kareler: list[np.ndarray], uzunluk: int,
+                      bacaklari_at: bool = True,
+                      varlik_ekle: bool = True) -> np.ndarray:
+    """Ham kare listesini model girdisine çevirir.
+
+    Eğitimdeki `AutslVeriKumesi.__getitem__` ile AYNI sırayı izliyor:
+    varlık bayrakları -> normalizasyon -> NaN doldurma -> bacakları at ->
+    yassılaştır + bayrak ekle -> yeniden örnekle.
+    """
+    dizi = np.stack(kareler).astype(np.float32)          # (T, 115, 3)
+
+    bayrak = varlik_bayraklari(dizi) if varlik_ekle else None
+    dizi, _ = normalize_et(dizi)
+    dizi = nan_doldur(dizi)
+
+    if bacaklari_at:
+        tut = [j for j in range(dizi.shape[1]) if j not in BACAK]
+        dizi = dizi[:, tut, :]
+
+    T = dizi.shape[0]
+    oznitelik = dizi.reshape(T, -1)
+    if bayrak is not None:
+        oznitelik = np.concatenate([oznitelik, bayrak], axis=1)
+    return zaman_ekseninde_ornekle(oznitelik, uzunluk).astype(np.float32)
+
+
+def el_hareketi(kareler: list[np.ndarray]) -> float:
+    """El noktalarının pencere içindeki ortalama oynaması.
+
+    Kişi hareketsizken tahmin yapmamak için kapı olarak kullanılıyor.
+    """
+    if len(kareler) < 3:
+        return 0.0
+    d = np.stack(kareler)[:, 33:75, :2]                  # sadece eller
+    # Bir sutunun TUM kareleri NaN ise (el hic bulunamadiysa) nanstd
+    # "Degrees of freedom <= 0" uyarisi basar. Sonuc dogru (o sutun NaN kalir
+    # ve asagida suzuluyor), uyari her karede tekrarlamasin diye susturuluyor.
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        s = np.nanstd(d.reshape(d.shape[0], -1), axis=0)
+    s = s[np.isfinite(s)]
+    return float(s.mean()) if s.size else 0.0
+
+
+# --------------------------------------------------------------- model
+
+def modeli_yukle(yol: Path, cihaz) -> tuple[torch.nn.Module, dict]:
+    kayit = torch.load(yol, map_location=cihaz, weights_only=False)
+    model = model_olustur(kayit["model_adi"],
+                          oznitelik=kayit["oznitelik"],
+                          sinif=kayit["sinif_adedi"],
+                          dropout=kayit.get("dropout", 0.3))
+    model.load_state_dict(kayit["durum"])
+    model.to(cihaz).eval()
+    return model, kayit
+
+
+def etiket_adlari(kayit: dict) -> dict[int, str]:
+    """Model çıkışındaki indeksi Türkçe kelimeye çevirir."""
+    adlar = sinif_adlari()
+    eslem = {}
+    for cikis_ind, gercek in kayit["sinif_eslem"].items():
+        tr, _ = adlar.get(int(gercek), (f"sinif_{gercek}", ""))
+        eslem[int(cikis_ind)] = tr
+    return eslem
+
+
+# --------------------------------------------------------------- ana döngü
+
+def calistir(arg) -> dict:
+    cihaz = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model, kayit = modeli_yukle(Path(arg.model), cihaz)
+    adlar = etiket_adlani = etiket_adlari(kayit)
+    uzunluk = kayit.get("uzunluk", 48)
+    yuz_ind = dudak_indeksleri()
+
+    print(f"[model] {kayit['model_adi']}, {kayit['sinif_adedi']} sınıf, "
+          f"dizi uzunluğu {uzunluk}, cihaz {cihaz}")
+    print(f"[model] eğitimdeki doğrulama doğruluğu: "
+          f"%{kayit.get('dogrulama_dogrulugu', 0)*100:.1f}")
+    print(f"[pencere] {arg.pencere_saniye} saniye -> {uzunluk} kareye örneklenir "
+          f"(kamera FPS'inden bağımsız)")
+
+    yakala = cv2.VideoCapture(arg.kamera)
+    if not yakala.isOpened():
+        sys.exit(f"[hata] Kamera açılamadı: {arg.kamera}")
+
+    tampon: deque = deque()          # (zaman, nokta dizisi)
+    tahmin_gecmisi: deque = deque(maxlen=arg.yumusatma)
+    sayac = {"kare": 0, "tahmin": 0}
+    sure = {"kamera": 0.0, "mediapipe": 0.0, "onisleme": 0.0, "model": 0.0}
+    t_baslangic = time.perf_counter()
+    son_tahmin = ("bekleniyor", 0.0, [])
+
+    with mp_holistic.Holistic(static_image_mode=False,
+                              model_complexity=arg.karmasiklik,
+                              smooth_landmarks=True,
+                              refine_face_landmarks=False,
+                              min_detection_confidence=0.5,
+                              min_tracking_confidence=0.5) as holistic:
+        while True:
+            if arg.sure and time.perf_counter() - t_baslangic > arg.sure:
+                break
+
+            t0 = time.perf_counter()
+            okundu, kare = yakala.read()
+            t1 = time.perf_counter()
+            if not okundu:
+                break
+            kare = cv2.flip(kare, 1)          # aynada görür gibi
+
+            rgb = cv2.cvtColor(kare, cv2.COLOR_BGR2RGB)
+            rgb.flags.writeable = False
+            sonuc = holistic.process(rgb)
+            t2 = time.perf_counter()
+
+            simdi = time.perf_counter()
+            tampon.append((simdi, kareyi_cevir(sonuc, yuz_ind)))
+            # Pencereyi SANİYEYE göre kırp (kare sayısına göre değil)
+            while tampon and simdi - tampon[0][0] > arg.pencere_saniye:
+                tampon.popleft()
+
+            sayac["kare"] += 1
+            sure["kamera"] += t1 - t0
+            sure["mediapipe"] += t2 - t1
+
+            # Tahmin her karede değil, belirli aralıklarla (hesabı boşa harcamamak için)
+            if (sayac["kare"] % arg.tahmin_araligi == 0
+                    and len(tampon) >= arg.en_az_kare):
+                kareler = [k for _, k in tampon]
+                hareket = el_hareketi(kareler)
+
+                if hareket < arg.hareket_esigi:
+                    tahmin_gecmisi.clear()
+                    son_tahmin = ("bekleniyor", 0.0, [])
+                else:
+                    t3 = time.perf_counter()
+                    x = pencereyi_hazirla(kareler, uzunluk)
+                    t4 = time.perf_counter()
+                    with torch.no_grad():
+                        cikti = model(torch.from_numpy(x).unsqueeze(0).to(cihaz))
+                        olasilik = torch.softmax(cikti, dim=1)[0].cpu().numpy()
+                    t5 = time.perf_counter()
+
+                    sure["onisleme"] += t4 - t3
+                    sure["model"] += t5 - t4
+                    sayac["tahmin"] += 1
+
+                    # Yumuşatma: son birkaç tahminin ortalaması. Tek pencereye
+                    # bakmak ekranda titreme yaratıyor; ortalama kararlılaştırıyor.
+                    tahmin_gecmisi.append(olasilik)
+                    ort = np.mean(tahmin_gecmisi, axis=0)
+                    sira = ort.argsort()[::-1][:3]
+                    ilk3 = [(adlar.get(int(i), str(i)), float(ort[i])) for i in sira]
+                    if ort[sira[0]] >= arg.guven_esigi:
+                        son_tahmin = (ilk3[0][0], ilk3[0][1], ilk3)
+                    else:
+                        son_tahmin = ("belirsiz", float(ort[sira[0]]), ilk3)
+
+            if not arg.penceresiz:
+                ekrani_ciz(kare, sonuc, son_tahmin, sayac, t_baslangic,
+                           len(tampon), arg)
+                cv2.imshow("TID gercek zamanli tanima", kare)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+
+    yakala.release()
+    cv2.destroyAllWindows()
+
+    gecen = time.perf_counter() - t_baslangic
+    return {"kare": sayac["kare"], "tahmin": sayac["tahmin"],
+            "sure": gecen, "asama": sure}
+
+
+def ekrani_ciz(kare, sonuc, tahmin, sayac, t0, tampon_boyu, arg) -> None:
+    if arg.iskelet_ciz:
+        if sonuc.pose_landmarks:
+            mp_cizim.draw_landmarks(
+                kare, sonuc.pose_landmarks, mp_holistic.POSE_CONNECTIONS,
+                landmark_drawing_spec=mp_stil.get_default_pose_landmarks_style())
+        for el in (sonuc.left_hand_landmarks, sonuc.right_hand_landmarks):
+            if el:
+                mp_cizim.draw_landmarks(
+                    kare, el, mp_holistic.HAND_CONNECTIONS,
+                    landmark_drawing_spec=mp_stil.get_default_hand_landmarks_style(),
+                    connection_drawing_spec=mp_stil.get_default_hand_connections_style())
+
+    h, w = kare.shape[:2]
+    kelime, guven, ilk3 = tahmin
+
+    # Üstte büyük tahmin kutusu
+    cv2.rectangle(kare, (0, 0), (w, 70), (0, 0, 0), -1)
+    renk = (0, 255, 0) if guven >= arg.guven_esigi else (0, 200, 255)
+    cv2.putText(kare, kelime.upper(), (14, 48), cv2.FONT_HERSHEY_SIMPLEX,
+                1.3, renk, 3, cv2.LINE_AA)
+    if guven > 0:
+        cv2.putText(kare, f"{guven*100:.0f}%", (w - 120, 48),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, renk, 2, cv2.LINE_AA)
+
+    # Altta ilk 3 aday ve ölçümler
+    fps = sayac["kare"] / max(time.perf_counter() - t0, 1e-6)
+    satirlar = [f"FPS {fps:.1f}   pencere {tampon_boyu} kare   "
+                f"tahmin {sayac['tahmin']}"]
+    for ad, p in ilk3[:3]:
+        satirlar.append(f"  {ad:<18s} {p*100:4.0f}%")
+    satirlar.append("cikis: q")
+    for i, s in enumerate(satirlar):
+        y = h - 18 * (len(satirlar) - i)
+        cv2.putText(kare, s, (12, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(kare, s, (12, y), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                    (255, 255, 255), 1, cv2.LINE_AA)
+
+
+# --------------------------------------------------------------- tutarlılık
+
+def tutarlilik_testi() -> bool:
+    """Uygulamanın ön işlemesi eğitimdekiyle BİREBİR aynı mı?
+
+    Projenin en sinsi hatası bu olurdu: eğitimde bir ön işleme, canlıda başka
+    bir ön işleme. Hiçbir hata mesajı çıkmaz, program çalışır, sadece model
+    hiç tanımaz ve sebebini aramak günler alır.
+
+    Sınama: aynı yapay kare dizisi hem veri kümesinin yolundan hem
+    uygulamanın yolundan geçirilip sonuçlar karşılaştırılıyor.
+    """
+    print("=" * 68)
+    print("TUTARLILIK SINAMASI: canlı ön işleme == eğitim ön işlemesi?")
+    print("=" * 68)
+    rastgele = np.random.default_rng(0)
+    T, P = 37, 115
+    ham = rastgele.normal(0.5, 0.08, size=(T, P, 3)).astype(np.float32)
+    ham[:, 11, :2] = [0.42, 0.50]
+    ham[:, 12, :2] = [0.58, 0.50]
+    ham[7:14, 33:54, :] = np.nan          # sol el bir süre kayıp
+
+    # --- uygulamanın yolu
+    canli = pencereyi_hazirla([ham[i] for i in range(T)], 48)
+
+    # --- veri kümesinin yolu (AutslVeriKumesi.__getitem__ ile aynı adımlar)
+    bayrak = varlik_bayraklari(ham)
+    d, _ = normalize_et(ham)
+    d = nan_doldur(d)
+    tut = [j for j in range(d.shape[1]) if j not in BACAK]
+    d = d[:, tut, :]
+    oznitelik = np.concatenate([d.reshape(T, -1), bayrak], axis=1)
+    egitim = zaman_ekseninde_ornekle(oznitelik, 48).astype(np.float32)
+
+    sonuc = []
+    k1 = canli.shape == egitim.shape
+    print(f"  [{'TAMAM' if k1 else 'HATA'}] şekil aynı: {canli.shape} / {egitim.shape}")
+    sonuc.append(k1)
+
+    fark = float(np.abs(canli - egitim).max()) if k1 else float("inf")
+    k2 = fark < 1e-6
+    print(f"  [{'TAMAM' if k2 else 'HATA'}] değerler birebir aynı "
+          f"(en büyük fark {fark:.2e})")
+    sonuc.append(k2)
+
+    k3 = not np.isnan(canli).any()
+    print(f"  [{'TAMAM' if k3 else 'HATA'}] çıktıda NaN yok")
+    sonuc.append(k3)
+
+    # Farklı kare sayıları aynı uzunluğa inmeli (FPS bağımsızlığı)
+    uzunluklar = []
+    for n in (20, 37, 60, 90):
+        x = pencereyi_hazirla([ham[i % T] for i in range(n)], 48)
+        uzunluklar.append(x.shape)
+    k4 = len({u for u in uzunluklar}) == 1 and uzunluklar[0][0] == 48
+    print(f"  [{'TAMAM' if k4 else 'HATA'}] 20/37/60/90 karelik pencereler "
+          f"hepsi {uzunluklar[0]} oluyor (kamera FPS'i sonucu değiştirmiyor)")
+    sonuc.append(k4)
+
+    print("-" * 68)
+    hepsi = all(sonuc)
+    print("SONUÇ: " + ("ön işleme tutarlı." if hepsi
+                       else "TUTARSIZLIK VAR, canlı tanıma güvenilmez."))
+    return hepsi
+
+
+def main() -> None:
+    c = argparse.ArgumentParser(description="Gerçek zamanlı TİD tanıma")
+    c.add_argument("--model", type=str, default=None, help="Checkpoint (.pt) yolu")
+    c.add_argument("--kamera", type=int, default=0)
+    c.add_argument("--pencere-saniye", type=float, default=2.0,
+                   help="Kaç saniyelik pencere sınıflandırılsın")
+    c.add_argument("--tahmin-araligi", type=int, default=5,
+                   help="Kaç karede bir tahmin yapılsın")
+    c.add_argument("--en-az-kare", type=int, default=12,
+                   help="Tahmin için penceredeki en az kare sayısı")
+    c.add_argument("--yumusatma", type=int, default=3,
+                   help="Son kaç tahminin ortalaması alınsın")
+    c.add_argument("--guven-esigi", type=float, default=0.5)
+    c.add_argument("--hareket-esigi", type=float, default=0.004,
+                   help="Bu değerin altında el hareketi varsa tahmin yapılmaz")
+    c.add_argument("--karmasiklik", type=int, default=1, choices=[0, 1, 2])
+    c.add_argument("--penceresiz", action="store_true",
+                   help="Görüntü penceresi açma (hız ölçümü için)")
+    c.add_argument("--iskelet-ciz", dest="iskelet_ciz", action="store_true",
+                   default=True)
+    c.add_argument("--iskelet-yok", dest="iskelet_ciz", action="store_false")
+    c.add_argument("--sure", type=float, default=None,
+                   help="Kaç saniye çalışsın (ölçüm için)")
+    c.add_argument("--tutarlilik-testi", action="store_true")
+    arg = c.parse_args()
+
+    if arg.tutarlilik_testi:
+        sys.exit(0 if tutarlilik_testi() else 1)
+    if not arg.model:
+        c.error("--model gerekli (ya da --tutarlilik-testi)")
+
+    s = calistir(arg)
+    print("\n" + "=" * 60)
+    print("HIZ ÖLÇÜMÜ")
+    print("=" * 60)
+    print(f"  işlenen kare   : {s['kare']}")
+    print(f"  yapılan tahmin : {s['tahmin']}")
+    print(f"  süre           : {s['sure']:.1f} saniye")
+    print(f"  genel hız      : {s['kare']/max(s['sure'],1e-9):.1f} kare/saniye")
+    print("-" * 60)
+    print("  Aşama başına toplam süre ve kare/tahmin başına ortalama:")
+    for ad, t in s["asama"].items():
+        bolen = s["kare"] if ad in ("kamera", "mediapipe") else max(s["tahmin"], 1)
+        birim = "kare" if ad in ("kamera", "mediapipe") else "tahmin"
+        print(f"    {ad:11s} {t:7.2f} s toplam   "
+              f"{t/max(bolen,1)*1000:6.1f} ms/{birim}")
+
+
+if __name__ == "__main__":
+    main()

@@ -211,3 +211,48 @@ dudak eşlemesi için isim olmadığı için 9.182 gerçek kareden ortalama şek
 nesnesini paylaştığı için bu kolayca sızabilecek, sessiz ve bütün sonuçları
 geçersiz kılacak bir hata. `egit.py --sizinti-testi` bunu kalıcı olarak
 sınıyor: doğrulama tekrar okumada değişmemeli, eğitim değişmeli.
+
+## Gerçek zamanlı uygulama: ölçülen hız bütçesi (22 Kasım 2026)
+
+`app/gercek_zamanli.py` yazıldı ve kamerayla ölçüldü. **Dikkat: ölçüm sırasında
+nokta çıkarma işi 6 işçiyle çalışıyordu, yani bu değerler KÖTÜ SENARYO.**
+Çıkarma bitince yeniden ölçülmeli.
+
+| Aşama | Süre | Payı |
+|---|---|---|
+| MediaPipe | **124 ms/kare** | %85 |
+| Kamera okuma | 8 ms/kare | %5 |
+| Ön işleme | 6,5 ms/tahmin | — |
+| Model (LSTM) | 61 ms/tahmin | — |
+| **Genel** | **6,9 kare/sn** | |
+
+**Darboğaz MediaPipe, model değil.** Boş makinede MediaPipe 40–66 ms ölçülmüştü
+(15–25 kare/sn), yani çıkarma bittikten sonra ~12–15 kare/sn beklenir.
+
+Model çıkarımı tek başına ölçüldüğünde (226 sınıf): **Transformer 15,4 ms,
+LSTM 18,1 ms, GRU 34,5 ms.** Transformer'ın en hızlı olması beklenmedikti ama
+sebebi açık: zaman ekseninde paralel çalışıyor, LSTM/GRU 48 adımı sırayla
+işlemek zorunda. Doğruluklar yakın çıkarsa dağıtım için Transformer tercih
+edilmeli.
+
+Hız kaldıracı: `--karmasiklik 0` MediaPipe'ı ~%20 hızlandırıyor (ölçülmüştü).
+
+### Üç tasarım kararı
+
+**Pencere saniyeyle tanımlı, kare sayısıyla değil.** "Son 48 kare" deseydik
+15 FPS'te 3,2 saniyelik, 30 FPS'te 1,6 saniyelik aralığa bakardık — aynı
+işaret farklı hızda görünürdü. "Son 2 saniye" alınıp sabit 48 kareye
+örnekleniyor; kamera kaç FPS verirse versin modele giden dizi eğitimdekiyle
+aynı. 20/37/60/90 karelik pencerelerin hepsinin (48, 325) olduğu sınandı.
+
+**Ön işleme eğitimle AYNI fonksiyonları kullanıyor,** kopyalanmış ikinci bir
+uygulama yok. `--tutarlilik-testi` aynı girdiyi iki yoldan geçirip sonuçların
+birebir aynı olduğunu kanıtlıyor (fark 0.00e+00). Bu, projenin en sinsi hatası
+olabilirdi: hata mesajı vermez, program çalışır, model sadece hiç tanımaz.
+
+**Hareket eşiği.** Kayan pencere her an bir sınıf üretir; kişi beklerken de
+üretir ve ekranda rastgele kelimeler akar. El hareket enerjisi eşiğin
+altındaysa "bekleniyor" yazılıyor. İlk ölçümde tam da bu yüzden SIFIR tahmin
+yapıldı (kameranın karşısında işaret yapan kimse yoktu) — kapı doğru çalıştı.
+Not: bu gerçek bir işaret sınırı belirleme (segmentasyon) çözümü değil, pratik
+bir kapı; sürekli işaret dilinde segmentasyon ayrı bir problem ve kapsam dışı.
