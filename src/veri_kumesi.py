@@ -40,7 +40,12 @@ dört işi yapıyor:
 4. UZUNLUK EŞİTLEME — videolar 7 ile 101 kare arasında. İki yöntem var:
 
    `yeniden_ornekle` (VARSAYILAN): zaman ekseni doğrusal ara değerle sabit
-     uzunluğa getiriliyor. Üç faydası var: (a) bütün diziler aynı uzunlukta,
+     uzunluğa (64 kare) getiriliyor. 64 sayısı ÖLÇÜLEREK seçildi: val
+     bölümündeki 3.441 videonun ortancası 60 kare. İlk seçimimiz 48'di ve
+     videoların %81'ini sıkıştırıyordu (en kötü 2,38 kat). 64 ile bu oran
+     %32'ye, en kötü sıkışma 1,78 kata iniyor; videoların çoğunluğu artık
+     sıkıştırılmak yerine geriliyor - gerilme ara değer ekler, bilgi
+     kaybetmez; sıkıştırma kaybeder. Üç faydası var: (a) bütün diziler aynı uzunlukta,
      maske gerekmiyor; (b) işaret HIZINDAN bağımsız hale geliyor, yavaş ve
      hızlı yapılmış aynı işaret aynı diziye düşüyor; (c) CLAUDE.md'de not
      edilen 30 FPS / 15 FPS uyuşmazlığını kökünden çözüyor - canlı kamera
@@ -215,7 +220,7 @@ class AutslVeriKumesi:
     """
 
     def __init__(self, bolum: str, *,
-                 uzunluk: int = 48,
+                 uzunluk: int = 64,
                  uzunluk_yontemi: str = "yeniden_ornekle",
                  sinif_sayisi: int | None = None,
                  siniflar: list[int] | None = None,
@@ -536,7 +541,7 @@ def kendini_test() -> bool:
 def main() -> None:
     c = argparse.ArgumentParser(description="AUTSL veri kümesi")
     c.add_argument("--bolum", choices=["train", "val", "test"])
-    c.add_argument("--uzunluk", type=int, default=48)
+    c.add_argument("--uzunluk", type=int, default=64)
     c.add_argument("--uzunluk-yontemi", choices=["yeniden_ornekle", "doldur"],
                    default="yeniden_ornekle")
     c.add_argument("--sinif-sayisi", type=int, default=None,

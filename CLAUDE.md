@@ -256,3 +256,39 @@ altındaysa "bekleniyor" yazılıyor. İlk ölçümde tam da bu yüzden SIFIR ta
 yapıldı (kameranın karşısında işaret yapan kimse yoktu) — kapı doğru çalıştı.
 Not: bu gerçek bir işaret sınırı belirleme (segmentasyon) çözümü değil, pratik
 bir kapı; sürekli işaret dilinde segmentasyon ayrı bir problem ve kapsam dışı.
+
+## Dizi uzunluğu 48'den 64'e çıkarıldı (22 Kasım 2026)
+
+`src/veri_analizi.py` verdiğimiz bir kararın yanlış olduğunu gösterdi.
+
+Uzunluğu 48 seçmiştim; gerekçem ilk beş videoda gördüğüm "ortalama ~48 kare"
+gözlemiydi. Val bölümündeki **3.441 videonun tam dağılımı**: ortalama 59,7,
+**ortanca 60**, yüzde 95'i 78, en uzun 114 kare.
+
+| hedef | sıkışan video | en kötü sıkışma | gerilen (kayıpsız) |
+|---|---|---|---|
+| 48 (eski) | %81,2 | 2,38× | %17,1 |
+| **64 (yeni)** | **%31,8** | **1,78×** | %63,8 |
+| 80 | %3,7 | 1,43× | %95,8 |
+
+64 seçildi çünkü ortancanın (60) hemen üstünde: videoların çoğunluğu artık
+sıkıştırılmak yerine **geriliyor**. Fark önemli — gerilme gerçek kareler
+arasına ara değer koyar, bilgi kaybetmez; sıkıştırma kaybeder. 80 daha da
+güvenli olurdu ama videoların %96'sına uydurma kare eklemek ve hesabı
+artırmak anlamına gelir, getirisi azalan.
+
+Hız bu kararda belirleyici olmadı: model çıkarımı her hedefte 12–36 ms
+aralığında, kare bütçesi ise 130 ms. (Hız ölçümleri çıkarma işi CPU'yu
+doldurduğu için tutarsız çıktı ve karara katılmadı.)
+
+**Not:** ölçüm val bölümüne dayanıyor. Train çıkarıldığında dağılım değişirse
+`veri_analizi.py --bolum train` yine gösterecek.
+
+## Ölçülen veri kalitesi (val, 3.441 video)
+
+- El tespit oranı: ortalama **%94,7**, ortanca %100
+- El oranı %50 altındaki video: **21 (%0,6)**
+- Hiç el bulunamayan video: **0**
+- Kare sayısı: ortalama 59,7 (7–114), süre ortalama 1,99 sn
+- Sınıf dengesi: 226 işaret, örnek sayısı 7–17 (ortalama 15,1)
+- En az örnekli işaretler: igne (7), agir (9), ayna (11)

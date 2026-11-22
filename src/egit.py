@@ -411,7 +411,7 @@ def sizinti_testi(bolum: str = "val", sinif_sayisi: int = 20) -> bool:
     print("=" * 66)
     print("SIZINTI SINAMASI: artırma doğrulamaya karışıyor mu?")
     print("=" * 66)
-    ortak = dict(uzunluk=48, sinif_sayisi=sinif_sayisi, torch_dondur=False)
+    ortak = dict(uzunluk=64, sinif_sayisi=sinif_sayisi, torch_dondur=False)
     try:
         te = AutslVeriKumesi(bolum, artirici=_A(tohum=42), **ortak)
         td = AutslVeriKumesi(bolum, artirici=None, **ortak)
@@ -481,7 +481,7 @@ def main() -> None:
                         "olmasını engeller, genellemeye yardım eder")
     c.add_argument("--sabir", type=int, default=8,
                    help="Kaç devir iyileşme olmazsa dursun")
-    c.add_argument("--uzunluk", type=int, default=48)
+    c.add_argument("--uzunluk", type=int, default=64)
     c.add_argument("--uzunluk-yontemi", default="yeniden_ornekle",
                    choices=["yeniden_ornekle", "doldur"])
     c.add_argument("--en-az-el-orani", type=float, default=0.0,

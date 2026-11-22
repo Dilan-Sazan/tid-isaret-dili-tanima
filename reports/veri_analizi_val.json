@@ -1,0 +1,30 @@
+{
+  "bolum": "val",
+  "video": 3501,
+  "kare_ortalama": 59.6,
+  "kare_ortanca": 60,
+  "kare_en_az": 7,
+  "kare_en_cok": 114,
+  "uzunluk_karari": {
+    "hedef": 64,
+    "toplam": 3501,
+    "kisa": 2235,
+    "kisa_yuzde": 63.8,
+    "uzun": 1112,
+    "uzun_yuzde": 31.8,
+    "tam": 154,
+    "en_cok_sikisma": 1.78,
+    "ortalama_sikisma": 1.12,
+    "en_cok_gerilme": 9.14,
+    "ortalama_gerilme": 1.23
+  },
+  "kisi": {
+    "signer1": 1344,
+    "signer11": 669,
+    "signer16": 436,
+    "signer18": 663,
+    "signer25": 389
+  },
+  "sinif_sayisi": 226,
+  "el_orani_ortalama": 0.9471
+}
