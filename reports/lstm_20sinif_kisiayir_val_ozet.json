@@ -1,0 +1,16 @@
+{
+  "model": "lstm",
+  "bolum": "val",
+  "kisi_ayir": true,
+  "ornek": 68,
+  "sinif": 20,
+  "dogruluk": 0.0882,
+  "top5": 0.4265,
+  "makro_f1": 0.0164,
+  "rastgele": 0.05,
+  "kisi_dogruluk": {
+    "signer18": 0.1017,
+    "signer25": 0.0
+  },
+  "dogruluk_kalite_iliskisi": null
+}
