@@ -131,3 +131,37 @@ dizilerle eğitilip 15 FPS'lik canlı veri görürse işaret yarı hızda görü
 tanıma bozulur. Gerçek zamanlı kısımda kare zamanına göre yeniden örnekleme
 (ya da eğitimde hız artırma) ile çözülmeli. Bu, projenin atlanması kolay ama
 sonucu doğrudan etkileyen ayrıntısı.
+
+## Modelleme kararları ve ölçülen öğrenme hızı (22 Kasım 2026)
+
+Üç model `src/modeller.py` içinde, **ortak iskelet** paylaşıyor:
+`LayerNorm -> Linear(325->d) -> [GÖVDE] -> dikkat havuzlaması -> Dropout -> Linear(d->sınıf)`.
+Sadece gövde değişiyor, böylece karşılaştırma mimariyi ölçüyor.
+
+| Model | Parametre | Yapı |
+|---|---|---|
+| LSTM | 2.830.189 | d=256, 2 katman, çift yönlü |
+| GRU | 2.172.781 | d=256, 2 katman, çift yönlü |
+| Transformer | 2.777.965 | d=256, 5 katman, 8 kafa |
+
+Transformer ilk denemede 1,3 milyon parametreyle (d=192, 4 katman) LSTM'in
+yarısı kadardı. O haliyle kaybetseydi sebebi mimari mi küçüklük mü ayırt
+edilemezdi; LSTM'e yakın olacak şekilde büyütüldü.
+
+**Öğrenme hızı mimariye göre farklı olmak ZORUNDA — ölçüldü:**
+
+| lr | Transformer (150 adım, 8 örnek ezberleme) |
+|---|---|
+| 3e-3 | kayıp 3,14 → **18,36 (IRAKSADI)**, doğruluk %62 |
+| 1e-3 | kayıp → 0,000, doğruluk %100 |
+| 5e-4 | kayıp → 0,000, doğruluk %100 |
+
+LSTM ve GRU 3e-3'te sorunsuz ezberliyor. Tek bir öğrenme hızıyla üç modeli
+eğitmek Transformer'ı haksız cezalandırır ve "Transformer daha kötü" sonucu
+ayardan gelir. `modeller.ONERILEN_LR` sabiti bunu taşıyor:
+LSTM/GRU 3e-3, Transformer 5e-4 (1e-3 kararlı bölgenin sınırında olduğu için
+gerçek veride sınırda kalmamak adına 5e-4 seçildi).
+
+**Dikkat havuzlaması** varsayılan: bir işaretin ayırt edici anı genelde dizinin
+ortasında, başı ve sonu elin hazırlık/dinlenme konumu. Düz ortalama hazırlık
+karelerini eşit ağırlıkla sayardı. Maliyeti d+1 parametre.
