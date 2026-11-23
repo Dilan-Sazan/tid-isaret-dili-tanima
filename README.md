@@ -1,4 +1,4 @@
-# Derin Öğrenme ile Gerçek Zamanlı Türk İşaret Dili Tanıma
+# Derin Öğrenme ile Gerçek Zamanlı Türk İşaret Dili Tanıma Sistemi
 
 Web kamerasına yapılan Türk İşaret Dili (TİD) kelime işaretlerini gerçek zamanlı
 tanıyıp yazıya çeviren sistem. Bilgisayar mühendisliği bitirme projesi.
