@@ -83,26 +83,29 @@ def paketle(bolum: str, yarim: bool, sikistir: bool) -> Path | None:
 
     t0 = time.perf_counter()
     t0_duvar = time.time()
-    parcalar, baslangic, uzunluk, adlar, etiket_dizi = [], [], [], [], []
+    # BELLEK: eski surum butun dizileri listeye toplayip np.concatenate
+    # yapiyordu; train icin tepe bellek ~2 x 2,3 GB oluyordu (makinede 4 GB
+    # bos). Simdi iki gecis: (1) sadece basliklardan sekilleri oku (mmap,
+    # veri RAM'e girmez), (2) cikti dosyasini diskte acip (open_memmap)
+    # her diziyi dogrudan yerine yaz. Tepe bellek tek bir video kadar.
+    baslangic, uzunluk, adlar, etiket_dizi = [], [], [], []
     imlec = 0
     ham_boyut = 0
+    sekil_kuyrugu, kaynak_tur = None, None
     for i, y in enumerate(dosyalar, 1):
-        d = np.load(y)
+        d = np.load(y, mmap_mode="r")
+        if sekil_kuyrugu is None:
+            sekil_kuyrugu, kaynak_tur = d.shape[1:], d.dtype
         ham_boyut += y.stat().st_size
-        if yarim:
-            d = d.astype(np.float16)
-        parcalar.append(d)
         baslangic.append(imlec)
         uzunluk.append(d.shape[0])
         adlar.append(y.stem)
         etiket_dizi.append(etiketler.get(y.stem, -1))
         imlec += d.shape[0]
+        del d
         if i % 2000 == 0 or i == len(dosyalar):
-            print(f"\r  okunan: {i}/{len(dosyalar)}  ", end="", flush=True)
+            print(f"\r  başlık okunan: {i}/{len(dosyalar)}  ", end="", flush=True)
     print()
-
-    veri = np.concatenate(parcalar, axis=0)
-    del parcalar
 
     # BICIM: buyuk dizi ayri bir .npy, indeks ayri bir .npz.
     # Sebebi bellek eslemesi (mmap): .npz icindeki dizi mmap'lenemez, once
@@ -114,7 +117,15 @@ def paketle(bolum: str, yarim: bool, sikistir: bool) -> Path | None:
     ek = "_f16" if yarim else ""
     veri_yol = ISLENMIS / f"paket_{bolum}{ek}_veri.npy"
     indeks_yol = ISLENMIS / f"paket_{bolum}{ek}_indeks.npz"
-    np.save(veri_yol, veri)
+    veri = np.lib.format.open_memmap(
+        veri_yol, mode="w+", dtype=np.float16 if yarim else kaynak_tur,
+        shape=(imlec, *sekil_kuyrugu))
+    for i, (y, b, u) in enumerate(zip(dosyalar, baslangic, uzunluk), 1):
+        veri[b:b + u] = np.load(y)
+        if i % 2000 == 0 or i == len(dosyalar):
+            print(f"\r  yazılan: {i}/{len(dosyalar)}  ", end="", flush=True)
+    print()
+    veri.flush()
     np.savez(indeks_yol,
              baslangic=np.array(baslangic, dtype=np.int64),
              uzunluk=np.array(uzunluk, dtype=np.int32),
