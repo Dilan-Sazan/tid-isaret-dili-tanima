@@ -25,9 +25,34 @@ PROJE_KOK = Path(__file__).resolve().parent.parent
 RAPOR = PROJE_KOK / "reports"
 
 
+TAM_SINIF = 226
+
+
+def etiket_adi(model: str, sinif_sayisi: int | None, artirma: bool = True) -> str:
+    """egit.py'nin dosya adlarında kullandığı etiketle aynı olmak zorunda."""
+    return (f"{model}_{sinif_sayisi or TAM_SINIF}sinif"
+            + ("" if artirma else "_artirmasiz"))
+
+
 def calistir(model: str, sinif_sayisi: int | None = 50, devir: int = 40,
-             artirma: bool = True, **ek) -> dict:
-    """egit()'i defterin varsayılan ayarlarıyla çağırır."""
+             artirma: bool = True, yeniden: bool = False, **ek) -> dict:
+    """egit()'i defterin varsayılan ayarlarıyla çağırır.
+
+    Bu deney daha önce SONUNA KADAR tamamlandıysa (reports/{etiket}_tamam.txt
+    işareti varsa) tekrar eğitmez, kayıtlı sonucu döndürür. Böylece defterde
+    "Tümünü çalıştır" güvenli: bitmiş modeller atlanır, yarıda kalan baştan
+    eğitilir. Zorla yeniden eğitmek için: yeniden=True.
+    """
+    etiket = etiket_adi(model, sinif_sayisi, artirma)
+    isaret = RAPOR / f"{etiket}_tamam.txt"
+    if isaret.exists() and not yeniden:
+        s = sonuc_oku(etiket)
+        if s is not None:
+            print(f"[atla] {etiket} zaten eğitilmiş: doğrulama "
+                  f"%{s['en_iyi']*100:.2f} (devir {s['devir']}). "
+                  f"Yeniden eğitmek için yeniden=True ver.")
+            return s
+
     from egit import egit
 
     arg = argparse.Namespace(
@@ -40,7 +65,12 @@ def calistir(model: str, sinif_sayisi: int | None = 50, devir: int = 40,
         paket_bellege_al=True)
     for a, d in ek.items():
         setattr(arg, a, d)
-    return egit(arg)
+    sonuc = egit(arg)
+    # egit() normal döndüyse eğitim bitti (oturum koparsa buraya gelinmez).
+    RAPOR.mkdir(exist_ok=True)
+    isaret.write_text(f"en_iyi={sonuc['en_iyi']:.5f} devir={sonuc['devir']}\n",
+                      encoding="utf-8")
+    return sonuc
 
 
 def sonuc_oku(etiket: str) -> dict | None:

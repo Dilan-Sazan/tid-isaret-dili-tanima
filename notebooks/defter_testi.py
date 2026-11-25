@@ -106,12 +106,18 @@ def main() -> None:
         yakalanan["arg"] = arg
         return {"en_iyi": 0.0, "devir": 0, "model_yol": ""}
 
+    import tempfile
     egit_modulu_asil = egit_modulu.egit
+    rapor_asil = colab_kurulum.RAPOR
     egit_modulu.egit = sahte_egit      # calistir() içeride "from egit import egit" yapıyor
     try:
-        colab_kurulum.calistir("lstm", sinif_sayisi=50)
+        # Gecici klasor: sahte egitimin "tamam" isareti gercek reports/'a yazilmasin
+        with tempfile.TemporaryDirectory() as gecici:
+            colab_kurulum.RAPOR = Path(gecici)
+            colab_kurulum.calistir("lstm", sinif_sayisi=50, yeniden=True)
     finally:
         egit_modulu.egit = egit_modulu_asil
+        colab_kurulum.RAPOR = rapor_asil
     verilen = set(vars(yakalanan["arg"]))
     gerekli = kullanilan_alanlar(egit_modulu.egit)
     eksik = sorted(gerekli - verilen)
