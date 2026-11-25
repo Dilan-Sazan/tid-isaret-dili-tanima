@@ -52,7 +52,7 @@ sys.path.insert(0, str(PROJE_KOK / "src"))
 from veri_kumesi import etiketleri_oku                     # noqa: E402
 
 if sys.stdout is not None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 ISLENMIS = PROJE_KOK / "data" / "processed"
 

@@ -65,7 +65,7 @@ from modeller import ONERILEN_LR, model_olustur, parametre_sayisi   # noqa: E402
 from veri_kumesi import AutslVeriKumesi, sinif_adlari                # noqa: E402
 
 if sys.stdout is not None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
 MODEL_KLASOR = PROJE_KOK / "models"

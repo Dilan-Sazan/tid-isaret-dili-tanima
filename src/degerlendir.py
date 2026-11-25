@@ -61,7 +61,7 @@ from modeller import model_olustur                              # noqa: E402
 from veri_kumesi import AutslVeriKumesi, kalite_oku, sinif_adlari   # noqa: E402
 
 if sys.stdout is not None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 RAPOR = PROJE_KOK / "reports"
 

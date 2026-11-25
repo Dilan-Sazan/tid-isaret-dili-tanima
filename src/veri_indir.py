@@ -59,7 +59,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-sys.stdout.reconfigure(encoding="utf-8")
+getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
 VERI = PROJE_KOK / "data"

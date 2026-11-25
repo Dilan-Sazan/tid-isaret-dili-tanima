@@ -76,7 +76,7 @@ import numpy as np
 # Konsolsuz calistirmada (pythonw, zamanlanmis gorev) sys.stdout None olabilir;
 # korumasiz reconfigure cagrisi orada AttributeError atar ve isci surecler coker.
 if sys.stdout is not None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
 HAM = PROJE_KOK / "data" / "raw"

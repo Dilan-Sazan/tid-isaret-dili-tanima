@@ -43,7 +43,7 @@ from pathlib import Path
 
 import numpy as np
 
-sys.stdout.reconfigure(encoding="utf-8")
+getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
 ISLENMIS = PROJE_KOK / "data" / "processed"

@@ -61,7 +61,7 @@ from pathlib import Path
 # sadece gerektiginde degistiriyoruz.
 if sys.stdout.encoding and sys.stdout.encoding.lower().replace("-", "") != "utf8":
     with contextlib.suppress(Exception):
-        sys.stdout.reconfigure(encoding="utf-8")
+        getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 import cv2
 import numpy as np

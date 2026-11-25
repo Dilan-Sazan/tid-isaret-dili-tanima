@@ -78,7 +78,7 @@ import sys
 import numpy as np
 
 if sys.stdout is not None:
-    sys.stdout.reconfigure(encoding="utf-8")
+    getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 # nokta_cikar.py ile AYNI dilimler
 VUCUT = slice(0, 33)
