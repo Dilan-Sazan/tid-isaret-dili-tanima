@@ -136,7 +136,8 @@ def main() -> None:
     if deg_hucre:
         m = re.search(r"arg = argparse\.Namespace\((.*?)\)\n", deg_hucre, re.S)
         if m:
-            ortam2: dict = {"argparse": argparse}
+            ortam2: dict = {"argparse": argparse,
+                            "model_yol": "models/ornek_en_iyi.pt"}  # dongu degiskeni
             exec("arg = argparse.Namespace(" + m.group(1) + ")", ortam2)
             verilen = set(vars(ortam2["arg"]))
             gerekli = kullanilan_alanlar(deg_modulu.degerlendir)

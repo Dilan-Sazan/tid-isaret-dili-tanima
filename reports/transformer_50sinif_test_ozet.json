@@ -1,0 +1,20 @@
+{
+  "model": "transformer",
+  "bolum": "test",
+  "kisi_ayir": false,
+  "ornek": 829,
+  "sinif": 50,
+  "dogruluk": 0.9216,
+  "top5": 0.9928,
+  "makro_f1": 0.9204,
+  "rastgele": 0.02,
+  "kisi_dogruluk": {
+    "signer14": 0.8776,
+    "signer27": 0.9225,
+    "signer30": 0.9195,
+    "signer34": 0.965,
+    "signer39": 0.9456,
+    "signer6": 0.8867
+  },
+  "dogruluk_kalite_iliskisi": 0.4801170464869139
+}
