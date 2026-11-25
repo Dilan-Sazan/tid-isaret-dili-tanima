@@ -23,6 +23,7 @@ from pathlib import Path
 
 PROJE_KOK = Path(__file__).resolve().parent.parent
 RAPOR = PROJE_KOK / "reports"
+MODELLER = PROJE_KOK / "models"
 
 
 TAM_SINIF = 226
@@ -52,6 +53,32 @@ def calistir(model: str, sinif_sayisi: int | None = 50, devir: int = 40,
                   f"%{s['en_iyi']*100:.2f} (devir {s['devir']}). "
                   f"Yeniden eğitmek için yeniden=True ver.")
             return s
+
+    # KORUMA 1: Colab'da GPU yoksa egitme. 26 Kasim'da GPU kotasi bitince
+    # Colab sessizce CPU verdi; 226 sinif bir devri 74 dakika surdu (GPU'da
+    # ~2 dk) ve hucre "calisiyor" gorunuyordu.
+    import torch
+    if Path("/content").is_dir() and not torch.cuda.is_available():
+        raise SystemExit(
+            "[DUR] Colab bu oturumda GPU vermedi (cihaz: cpu). CPU'da egitim "
+            "~35 kat yavas. Calisma zamani > Calisma zamani turunu degistir > "
+            "T4 GPU. Secenek yoksa GPU kotasi dolmustur; birkac saat sonra dene.")
+
+    # KORUMA 2: onceki (yarim kalmis) calismanin en iyi modelini yedekle.
+    # egit() yeni calismanin ilk devrinde ayni dosyanin uzerine yaziyor;
+    # 26 Kasim'da %76,7'lik model 1. devirdeki %28'lik modelle ezildi.
+    import shutil
+    import time
+    model_yol = MODELLER / f"{etiket}_en_iyi.pt"
+    gecmis_yol = RAPOR / f"{etiket}_gecmis.csv"
+    if model_yol.exists():
+        damga = time.strftime("%Y%m%d_%H%M%S")
+        yedek = MODELLER / "yedek"
+        yedek.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(model_yol, yedek / f"{etiket}_{damga}_en_iyi.pt")
+        if gecmis_yol.exists():
+            shutil.copy2(gecmis_yol, yedek / f"{etiket}_{damga}_gecmis.csv")
+        print(f"[yedek] onceki model models/yedek/{etiket}_{damga}_* olarak saklandi")
 
     from egit import egit
 

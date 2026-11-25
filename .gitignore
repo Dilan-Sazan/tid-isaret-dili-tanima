@@ -32,3 +32,4 @@ nokta_cikar_gunluk.txt
 
 # Drive yukleme kopyasi (paketle.py ciktilarinin kopyasi, 2,9 GB)
 colab_yukle/
+models/yedek/

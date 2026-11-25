@@ -108,16 +108,18 @@ def main() -> None:
 
     import tempfile
     egit_modulu_asil = egit_modulu.egit
-    rapor_asil = colab_kurulum.RAPOR
+    rapor_asil, modeller_asil = colab_kurulum.RAPOR, colab_kurulum.MODELLER
     egit_modulu.egit = sahte_egit      # calistir() içeride "from egit import egit" yapıyor
     try:
         # Gecici klasor: sahte egitimin "tamam" isareti gercek reports/'a yazilmasin
         with tempfile.TemporaryDirectory() as gecici:
             colab_kurulum.RAPOR = Path(gecici)
+            colab_kurulum.MODELLER = Path(gecici)
             colab_kurulum.calistir("lstm", sinif_sayisi=50, yeniden=True)
     finally:
         egit_modulu.egit = egit_modulu_asil
         colab_kurulum.RAPOR = rapor_asil
+        colab_kurulum.MODELLER = modeller_asil
     verilen = set(vars(yakalanan["arg"]))
     gerekli = kullanilan_alanlar(egit_modulu.egit)
     eksik = sorted(gerekli - verilen)
