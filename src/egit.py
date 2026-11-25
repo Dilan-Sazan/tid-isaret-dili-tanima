@@ -247,7 +247,10 @@ def egit(arg) -> dict:
                  uzunluk_yontemi=arg.uzunluk_yontemi,
                  sinif_sayisi=arg.sinif_sayisi,
                  en_az_el_orani=arg.en_az_el_orani,
-                 paket=getattr(arg, "paket", False))
+                 paket=getattr(arg, "paket", False),
+                 # Colab: paketi Drive'dan her devirde parca parca okumak yavas;
+                 # RAM yeterliyse (Colab ~12 GB) bastan bellege al.
+                 paket_bellege_al=getattr(arg, "paket_bellege_al", False))
 
     artirici = Artirici(tohum=arg.tohum) if arg.artirma else None
 
