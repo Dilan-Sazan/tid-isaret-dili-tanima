@@ -321,7 +321,11 @@ def egit(arg) -> dict:
           f"dropout {arg.dropout}, etiket yumuşatma {arg.etiket_yumusatma}")
 
     # ---------------- döngü
-    etiket_eki = f"{arg.model}_{sinif_adedi}sinif" + ("_kisiayir" if arg.kisi_ayir else "")
+    # Artirmasiz deneme ayri adla kaydedilmeli; yoksa artirmali en iyi modelin
+    # (ve gecmisinin) uzerine yazar.
+    etiket_eki = (f"{arg.model}_{sinif_adedi}sinif"
+                  + ("_kisiayir" if arg.kisi_ayir else "")
+                  + ("" if arg.artirma else "_artirmasiz"))
     gecmis_yol = RAPOR_KLASOR / f"{etiket_eki}_gecmis.csv"
     model_yol = MODEL_KLASOR / f"{etiket_eki}_en_iyi.pt"
 

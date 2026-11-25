@@ -89,30 +89,37 @@ def main() -> None:
            f"{len(hatali)} hatalı" if hatali else f"{len(hucreler)} hücre")
 
     # --- egit() çağrısı
-    calistir_kodu = next((k for k in hucreler if "def calistir(" in k), None)
-    bildir("defterde calistir() tanımı var", calistir_kodu is not None)
+    # calistir() artık src/colab_kurulum.py içinde; hücreler onu içe aktarıyor.
+    # (Colab oturumu yeniden başlayınca defterde tanımlı fonksiyon kayboluyordu.)
+    egitim_hucreleri = [k for k in hucreler if "calistir(" in k
+                        and "def calistir(" not in k]
+    hepsi_aktariyor = all("from colab_kurulum import" in k
+                          for k in egitim_hucreleri)
+    bildir("her eğitim hücresi kurulumu kendisi yapıyor (tek başına çalışır)",
+           bool(egitim_hucreleri) and hepsi_aktariyor,
+           f"{len(egitim_hucreleri)} hücre")
 
-    if calistir_kodu:
-        ortam: dict = {}
-        exec(calistir_kodu.split("sonuc_lstm")[0], ortam)
+    import colab_kurulum
+    yakalanan: dict = {}
 
-        yakalanan: dict = {}
+    def sahte_egit(arg):
+        yakalanan["arg"] = arg
+        return {"en_iyi": 0.0, "devir": 0, "model_yol": ""}
 
-        def sahte_egit(arg):
-            yakalanan["arg"] = arg
-            return {"en_iyi": 0.0, "devir": 0, "model_yol": ""}
-
-        # SIRA ÖNEMLİ: hücre kendi içinde "from egit import egit" yapıyor,
-        # sahte fonksiyon exec'ten SONRA konmalı yoksa eziliyor.
-        ortam["egit"] = sahte_egit
-        ortam["calistir"]("lstm", sinif_sayisi=50)
-        verilen = set(vars(yakalanan["arg"]))
-        gerekli = kullanilan_alanlar(egit_modulu.egit)
-        eksik = sorted(gerekli - verilen)
-        bildir("Namespace, egit()'in kullandığı bütün alanları taşıyor",
-               not eksik,
-               f"EKSİK: {eksik}" if eksik else
-               f"{len(gerekli)} gerekli / {len(verilen)} verilen")
+    egit_modulu_asil = egit_modulu.egit
+    egit_modulu.egit = sahte_egit      # calistir() içeride "from egit import egit" yapıyor
+    try:
+        colab_kurulum.calistir("lstm", sinif_sayisi=50)
+    finally:
+        egit_modulu.egit = egit_modulu_asil
+    verilen = set(vars(yakalanan["arg"]))
+    gerekli = kullanilan_alanlar(egit_modulu.egit)
+    eksik = sorted(gerekli - verilen)
+    bildir("Namespace, egit()'in kullandığı bütün alanları taşıyor",
+           not eksik,
+           f"EKSİK: {eksik}" if eksik else
+           f"{len(gerekli)} gerekli / {len(verilen)} verilen")
+    bildir("sonuc_oku mevcut", hasattr(colab_kurulum, "sonuc_oku"))
 
     # --- degerlendir() çağrısı
     deg_hucre = next((k for k in hucreler if "degerlendir_calistir" in k), None)
