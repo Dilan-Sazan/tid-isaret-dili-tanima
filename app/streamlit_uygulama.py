@@ -113,6 +113,23 @@ def hastane_kategorileri() -> dict[int, str]:
         return {int(r["ClassId"]): r["kategori"] for r in csv.DictReader(f)}
 
 
+@st.cache_resource
+def kamera(no: int) -> cv2.VideoCapture:
+    """Kamera BİR kez açılıp yeniden çalıştırmalar arasında açık tutulur.
+
+    Neden: anahtar kapatılıp açılınca (ya da bir düğmeye basılınca) Streamlit
+    eski çalıştırmayı durdururken yenisi başlıyor; eski çalıştırma kamerayı
+    henüz bırakmadan yenisi açmaya çalışınca "kamera açılamadı" oluyordu.
+    """
+    yakala = cv2.VideoCapture(no)
+    for _ in range(5):                      # meşgulse kısa aralıklarla yeniden dene
+        if yakala.isOpened():
+            break
+        time.sleep(0.5)
+        yakala = cv2.VideoCapture(no)
+    return yakala
+
+
 def modeller() -> list[Path]:
     yollar = sorted((PROJE_KOK / "models").glob("*_en_iyi.pt"))
     # Hastane modeli varsayılan olsun (uygulamanın odağı)
@@ -349,6 +366,7 @@ with sekme_canli:
                 for t, k, g, ke in reversed(ss.gecmis[-6:])))
 
     if not acik:
+        kamera.clear()                      # anahtar kapalı: kamerayı bırak (ışık sönsün)
         sag_paneli_ciz("HAZIR", False, False, 0.0)
         goruntu.info("Kamerayı başlatmak için **Kamera açık** anahtarını aç.")
     else:
@@ -356,10 +374,12 @@ with sekme_canli:
                                 el_alt_sinir=el_alt_sinir,
                                 ayna_ortalama=ayna_ortalama)
         yuz_ind = gz.dudak_indeksleri()
-        yakala = cv2.VideoCapture(int(kamera_no))
+        yakala = kamera(int(kamera_no))
         if not yakala.isOpened():
-            goruntu.error(f"Kamera açılamadı (numara {kamera_no}). "
-                          f"Başka bir program kamerayı kullanıyor olabilir.")
+            kamera.clear()                  # bir dahaki denemede yeniden açılsın
+            goruntu.error(f"Kamera açılamadı (numara {kamera_no}). Başka bir "
+                          f"program (Zoom, Teams, kamera uygulaması) kamerayı "
+                          f"kullanıyor olabilir; kapatıp anahtarı yeniden aç.")
             st.stop()
         t0, kare_say, son_panel = time.perf_counter(), 0, 0.0
         try:
@@ -371,7 +391,9 @@ with sekme_canli:
                 while True:
                     okundu, kare = yakala.read()
                     if not okundu:
-                        goruntu.error("Kameradan görüntü alınamıyor.")
+                        kamera.clear()
+                        goruntu.error("Kameradan görüntü alınamıyor. Anahtarı "
+                                      "kapatıp yeniden aç.")
                         break
                     rgb = cv2.cvtColor(kare, cv2.COLOR_BGR2RGB)
                     rgb.flags.writeable = False
@@ -381,6 +403,16 @@ with sekme_canli:
                                        time.perf_counter())
                     if olay is not None:
                         ilk3, kesin = olay["ilk3"], olay["kesin"]
+                        # Teshis kaydi (sunucu gunlugu + kesit noktalari)
+                        fps_simdi = kare_say / max(time.perf_counter() - t0, 1e-6)
+                        print(f"[st] isaret {olay['sure']:.1f} sn, {olay['kare']} kare, "
+                              f"FPS {fps_simdi:.1f} -> "
+                              + "  ".join(f"{a} %{p*100:.0f}" for a, p in ilk3)
+                              + ("" if kesin else "  (emin degil)"), flush=True)
+                        klasor = PROJE_KOK / "reports" / "canli_kesitler_st"
+                        klasor.mkdir(parents=True, exist_ok=True)
+                        np.save(klasor / f"{time.strftime('%H%M%S')}_{ilk3[0][0]}.npy",
+                                olay["noktalar"])
                         ss.son = {"ilk3": ilk3, "kesin": kesin}
                         ss.gecmis.append((time.strftime("%H:%M:%S"), ilk3[0][0],
                                           ilk3[0][1], kesin))
@@ -402,5 +434,6 @@ with sekme_canli:
                                        sonuc.right_hand_landmarks is not None,
                                        kare_say / max(simdi - t0, 1e-6))
                         son_panel = simdi
-        finally:
-            yakala.release()
+        except Exception as hata:            # beklenmeyen hata ekranda görünsün
+            goruntu.error(f"Hata: {hata}")
+            raise
