@@ -230,8 +230,9 @@ with st.sidebar:
     iskelet = st.checkbox("İskeleti çiz", True)
     st.divider()
     st.markdown("**Kullanım**\n"
-                "1. Kameradan ~1,5 m uzakta dur, belin görünsün.\n"
-                "2. Ellerin belde, görüntüde dursun.\n"
+                "1. Kameradan ~2 m uzakta dur; kalçan görünsün.\n"
+                "2. Dinlenirken ellerin kalça yanında, GÖRÜNÜR dursun "
+                "(tek elle işaret yaparken diğer el de görünmeli).\n"
                 "3. Elini kaldır, işareti bir kez yap.\n"
                 "4. Ellerini indir ya da yarım saniye kıpırdatma.")
 
@@ -447,8 +448,9 @@ with sekme_canli:
                         olcum.update(mediapipe=0.0, gosterim=0.0, kare=0,
                                      t=time.perf_counter())
                     if not gz.kadraj_uygun(sonuc):
-                        uyari.warning("⬅️ **Geri çekil**: belin görüntüde olsun. "
-                                      "Yakın durunca ellerin kayboluyor.")
+                        uyari.warning("⬅️ **Geri çekil**: kalçan ve dinlenen ellerin "
+                                      "görüntüde olsun. Tek elle işaret yaparken "
+                                      "diğer el de görünmeli (model hep iki el gördü).")
                     else:
                         uyari.empty()
                     # Sağ paneli her karede değil, ~5 kez/sn ya da sonuç gelince çiz

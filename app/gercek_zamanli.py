@@ -554,12 +554,18 @@ class KesitTanici:
                 "noktalar": np.stack(kareler).astype(np.float32)}
 
 
-def kadraj_uygun(sonuc) -> bool:
-    """Bel kadrajda mı? (Canlı teşhis: yakın oturunca eller kayboluyor.)"""
+def kadraj_uygun(sonuc, sinir: float = 0.85) -> bool:
+    """Kalça görüntünün yeterince içinde mi?
+
+    Ölçüm: AUTSL'de kalça görüntü yüksekliğinin ~%79-81'inde ve dinlenen el
+    kalça yanında görünüyor (%92-100 karede bulunuyor). Canlı denemede kalça
+    %93'teydi; tek elle yapılan "ben" işaretinde dinlenen el HİÇ bulunamadı
+    (%0) ve model "kötü" dedi. İlk sınır 0,95 bu yüzden fazla gevşekti.
+    """
     if not sonuc.pose_landmarks:
         return True
     lm = sonuc.pose_landmarks.landmark
-    return (lm[23].y + lm[24].y) / 2 <= 0.95
+    return (lm[23].y + lm[24].y) / 2 <= sinir
 
 
 def iskelet_ve_ayna(kare, sonuc, el_alt_sinir: float, iskelet: bool = True,
@@ -724,9 +730,9 @@ def kesit_ekrani_ciz(kare, sonuc, durum, sonuc_metni, cumle, sayac, t0, arg):
     # bulundu; AUTSL'de iki el de %85-95 bulunuyor (kisi uzakta, eller bel
     # hizasinda gorunur). Model hep iki el gordugu icin bu fark tanimayi bozuyor.
     if not kadraj_uygun(sonuc):
-        cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
+        cv2.putText(kare, "GERI CEKIL: iki elin de belinde gorunsun", (12, 135),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 5, cv2.LINE_AA)
-        cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
+        cv2.putText(kare, "GERI CEKIL: iki elin de belinde gorunsun", (12, 135),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
 
     # El gostergesi: MediaPipe eli bu karede buldu mu? Canli teshiste
