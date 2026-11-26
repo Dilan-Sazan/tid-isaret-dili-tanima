@@ -82,6 +82,7 @@ from nokta_cikar import normalize_et                             # noqa: E402
 from veri_kumesi import (BACAK, nan_doldur, sinif_adlari,        # noqa: E402
                          varlik_bayraklari, zaman_ekseninde_ornekle)
 from modeller import model_olustur                               # noqa: E402
+from artirma import aynala                                       # noqa: E402
 
 getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
@@ -167,6 +168,26 @@ def el_hareketi(kareler: list[np.ndarray]) -> float:
 
 
 # --------------------------------------------------------------- model
+
+@torch.no_grad()
+def olasilik_hesapla(model, kareler, uzunluk: int, cihaz,
+                     ayna_ortalama: bool = True) -> np.ndarray:
+    """Kesitin sınıf olasılıkları. ayna_ortalama=True: kesit hem olduğu gibi
+    hem aynalanmış hâliyle sınıflandırılıp ortalama alınır.
+
+    Neden: canlı denemede kullanıcı "tuvalet"i AUTSL'deki kişilerin tersi
+    olan eliyle yaptı (videodaki kişiyi ayna gibi taklit etti) ve model
+    "rica etmek" dedi; aynı kesitler aynalanınca "tuvalet" %75-80 çıktı.
+    Solak kullanıcılarda da aynı durum olur. Model eğitimde örneklerin
+    yarısını aynalanmış gördüğü için iki hâl de geçerli girdi. Test setinde
+    ölçüldü: tek yön %92,37, ayna ortalamalı %92,66 (zararı yok).
+    """
+    dizi = np.stack(kareler).astype(np.float32)
+    girdiler = [dizi, aynala(dizi)] if ayna_ortalama else [dizi]
+    x = np.stack([pencereyi_hazirla(list(d), uzunluk) for d in girdiler])
+    cikti = model(torch.from_numpy(x).to(cihaz))
+    return torch.softmax(cikti, dim=1).mean(0).cpu().numpy()
+
 
 def modeli_yukle(yol: Path, cihaz) -> tuple[torch.nn.Module, dict]:
     kayit = torch.load(yol, map_location=cihaz, weights_only=False)
@@ -381,6 +402,32 @@ def el_aktif(nokta: np.ndarray, alt_sinir: float) -> bool:
     return any(b[1] < omuz_y + alt_sinir * genislik for b in bilekler)
 
 
+def eller_durgun(kesit: list, simdi: float, sure: float, esik: float) -> bool:
+    """Son `sure` saniyede bilekler `esik` omuz genişliğinden az mı oynadı?
+
+    Neden: canlı denemede kullanıcı "doktor"dan sonra ellerini göğüs
+    hizasında tuttu, el çizgisinin altına indirmedi; kayıt 4 sn sınırına
+    kadar sürdü ve sondaki bekleme yüzünden model "yatak" dedi. Doğru
+    tanınan "doktor" kesitleri 2-3 sn idi. Hareket durunca işaret bitmiştir,
+    ellerin nerede durduğundan bağımsız olarak.
+    """
+    son = np.stack([k for t, k in kesit if simdi - t <= sure])
+    if len(son) < 4:
+        return False
+    sol, sag = son[:, 11, :2], son[:, 12, :2]
+    genislik = np.nanmedian(np.linalg.norm(sol - sag, axis=1))
+    if not np.isfinite(genislik) or genislik < 1e-6:
+        return False
+    aciklik = []
+    for b in (33, 54):                                   # iki el bileği
+        xy = son[:, b, :2]
+        xy = xy[~np.isnan(xy).any(axis=1)]
+        if len(xy) >= 3:
+            aciklik.append(float((xy.max(0) - xy.min(0)).max()) / genislik)
+    # Hiçbir el görünmüyorsa (eller indi) durgun say
+    return (max(aciklik) < esik) if aciklik else True
+
+
 def calistir_kesit(arg) -> dict:
     """İşareti baştan sona yakalayıp TEK seferde sınıflandıran mod (varsayılan).
 
@@ -465,15 +512,17 @@ def calistir_kesit(arg) -> dict:
                 if aktif:
                     son_aktif = simdi
                 sure_isaret = simdi - kesit[0][0]
+                durgun = (sure_isaret >= arg.en_kisa_isaret + arg.durgun_sure
+                          and eller_durgun(kesit, simdi, arg.durgun_sure,
+                                           arg.durgun_esik))
                 bitti = (akis_bitti
                          or simdi - son_aktif > arg.bitis_bekleme
+                         or durgun
                          or sure_isaret > arg.en_uzun_isaret)
                 if bitti:
                     if sure_isaret >= arg.en_kisa_isaret:
-                        x = pencereyi_hazirla([k for _, k in kesit], uzunluk)
-                        with torch.no_grad():
-                            cikti = model(torch.from_numpy(x).unsqueeze(0).to(cihaz))
-                            olas = torch.softmax(cikti, dim=1)[0].cpu().numpy()
+                        olas = olasilik_hesapla(model, [k for _, k in kesit],
+                                                uzunluk, cihaz, arg.ayna_ortalama)
                         sira = olas.argsort()[::-1][:3]
                         ilk3 = [(adlar.get(int(i), str(i)), float(olas[i])) for i in sira]
                         sayac["tahmin"] += 1
@@ -659,10 +708,9 @@ def video_testi(arg) -> float:
             yakala.release()
             if not kareler:
                 continue
-            x = pencereyi_hazirla(kareler, uzunluk)
-            with torch.no_grad():
-                cikti = model(torch.from_numpy(x).unsqueeze(0).to(cihaz))[0]
-            ilk5 = cikti.topk(5).indices.tolist()
+            olas = olasilik_hesapla(model, kareler, uzunluk, cihaz,
+                                    arg.ayna_ortalama)
+            ilk5 = list(np.argsort(olas)[::-1][:5])
             beklenen = ters[etiketler[ad]]
             dogru += ilk5[0] == beklenen
             dogru5 += beklenen in ilk5
@@ -773,6 +821,15 @@ def main() -> None:
     c.add_argument("--on-pay", type=float, default=0.3,
                    help="Kayda el kalkmadan onceki kac saniye eklensin")
     c.add_argument("--en-kisa-isaret", type=float, default=0.5)
+    c.add_argument("--durgun-sure", type=float, default=0.7,
+                   help="Eller bu kadar saniye hareketsizse isaret bitti say")
+    c.add_argument("--durgun-esik", type=float, default=0.08,
+                   help="Hareketsizlik esigi (omuz genisligi cinsinden)")
+    c.add_argument("--ayna-ortalama", dest="ayna_ortalama", action="store_true",
+                   default=True, help="Kesiti aynali haliyle de siniflandir, "
+                                      "ortalamasini al (varsayilan)")
+    c.add_argument("--ayna-ortalama-yok", dest="ayna_ortalama",
+                   action="store_false")
     c.add_argument("--kesit-kaydet", type=str, default=None, metavar="KLASOR",
                    help="Her isaret kesitinin ham noktalarini bu klasore .npy kaydet")
     c.add_argument("--el-izle", action="store_true",
