@@ -13,6 +13,13 @@ Kullanım
   # Eğitimdeki ön işlemeyle BİREBİR aynı mı? (model gerekmez)
   .venv\\Scripts\\python app\\gercek_zamanli.py --tutarlilik-testi
 
+  # Kamera yerine video dosyası (aynı canlı yol, sadece kaynak farklı)
+  .venv\\Scripts\\python app\\gercek_zamanli.py --model ... --video yol.mp4
+
+  # Uçtan uca sınama: etiketi bilinen AUTSL test videolarını canlı yoldan
+  # geçirip doğru tanınıyor mu bak (kamera gerekmez)
+  .venv\\Scripts\\python app\\gercek_zamanli.py --model ... --video-testi 100
+
 Üç tasarım kararı ve gerekçeleri
 --------------------------------
 
@@ -39,6 +46,16 @@ Kullanım
    pratik bir kapı. Sürekli işaret dilinde işaretin nerede başlayıp bittiğini
    bulmak başlı başına bir problem ve bu projenin kapsamı dışında (izole
    kelime tanıma yapıyoruz).
+
+4. MEDIAPIPE'A AYNALANMAMIŞ GÖRÜNTÜ GİDİYOR, AYNA SADECE EKRANDA.
+   AUTSL videolarında kamera kişinin karşısında ve görüntü çevrilmemiş;
+   web kamerası da aynı açıyı verir. İlk sürüm kareyi MediaPipe'tan ÖNCE
+   aynalıyordu: bu, sağ elini kullanan kullanıcıyı modele solak gibi
+   gösterir. Model eğitimde örneklerin yarısını aynalanmış gördüğü için
+   bunu tamamen kaçırmazdı, ama asıl dağılım aynalanmamış olan.
+   Kullanıcı kendini aynadaki gibi görmeye alışık, o yüzden görüntü sadece
+   ekrana çizilirken çevriliyor. `--ayna-girdi` eski davranışı
+   karşılaştırma için geri getirir.
 """
 
 from __future__ import annotations
@@ -66,8 +83,7 @@ from veri_kumesi import (BACAK, nan_doldur, sinif_adlari,        # noqa: E402
                          varlik_bayraklari, zaman_ekseninde_ornekle)
 from modeller import model_olustur                               # noqa: E402
 
-if sys.stdout is not None:
-    sys.stdout.reconfigure(encoding="utf-8")
+getattr(sys.stdout, "reconfigure", lambda **_: None)(encoding="utf-8")
 
 import mediapipe as mp                                           # noqa: E402
 
@@ -189,9 +205,13 @@ def calistir(arg) -> dict:
     print(f"[pencere] {arg.pencere_saniye} saniye -> {uzunluk} kareye örneklenir "
           f"(kamera FPS'inden bağımsız)")
 
-    yakala = cv2.VideoCapture(arg.kamera)
+    kaynak = arg.video if arg.video else arg.kamera
+    yakala = cv2.VideoCapture(kaynak)
     if not yakala.isOpened():
-        sys.exit(f"[hata] Kamera açılamadı: {arg.kamera}")
+        sys.exit(f"[hata] Kaynak açılamadı: {kaynak}")
+    # Video dosyasında zaman damgası VİDEONUN zamanı (kare no / FPS) olmalı,
+    # duvar saati değil: dosya, işlenme hızından bağımsız olarak 30 FPS'tir.
+    video_fps = (yakala.get(cv2.CAP_PROP_FPS) or 30.0) if arg.video else None
 
     tampon: deque = deque()          # (zaman, nokta dizisi)
     tahmin_gecmisi: deque = deque(maxlen=arg.yumusatma)
@@ -215,14 +235,16 @@ def calistir(arg) -> dict:
             t1 = time.perf_counter()
             if not okundu:
                 break
-            kare = cv2.flip(kare, 1)          # aynada görür gibi
+            if arg.ayna_girdi:
+                kare = cv2.flip(kare, 1)      # eski davranış (karşılaştırma için)
 
             rgb = cv2.cvtColor(kare, cv2.COLOR_BGR2RGB)
             rgb.flags.writeable = False
             sonuc = holistic.process(rgb)
             t2 = time.perf_counter()
 
-            simdi = time.perf_counter()
+            simdi = (sayac["kare"] / video_fps if video_fps
+                     else time.perf_counter())
             tampon.append((simdi, kareyi_cevir(sonuc, yuz_ind)))
             # Pencereyi SANİYEYE göre kırp (kare sayısına göre değil)
             while tampon and simdi - tampon[0][0] > arg.pencere_saniye:
@@ -281,6 +303,7 @@ def calistir(arg) -> dict:
 
 
 def ekrani_ciz(kare, sonuc, tahmin, sayac, t0, tampon_boyu, arg) -> None:
+    """Kareyi YERİNDE değiştirir: iskelet -> ayna -> yazılar."""
     if arg.iskelet_ciz:
         if sonuc.pose_landmarks:
             mp_cizim.draw_landmarks(
@@ -292,6 +315,12 @@ def ekrani_ciz(kare, sonuc, tahmin, sayac, t0, tampon_boyu, arg) -> None:
                     kare, el, mp_holistic.HAND_CONNECTIONS,
                     landmark_drawing_spec=mp_stil.get_default_hand_landmarks_style(),
                     connection_drawing_spec=mp_stil.get_default_hand_connections_style())
+
+    # İskelet MediaPipe'ın gördüğü (çevrilmemiş) kareye çizildi; şimdi
+    # kullanıcı kendini aynadaki gibi görsün diye çeviriyoruz. Yazılar
+    # çevirmeden SONRA yazılıyor ki ters okunmasın.
+    if not arg.ayna_girdi and not arg.video:
+        kare[:] = cv2.flip(kare, 1)
 
     h, w = kare.shape[:2]
     kelime, guven, ilk3 = tahmin
@@ -320,6 +349,82 @@ def ekrani_ciz(kare, sonuc, tahmin, sayac, t0, tampon_boyu, arg) -> None:
                     (255, 255, 255), 1, cv2.LINE_AA)
 
 
+# --------------------------------------------------------------- uçtan uca sınama
+
+def video_testi(arg) -> float:
+    """Etiketi bilinen test videolarını CANLI UYGULAMANIN yolundan geçirir.
+
+    `degerlendir.py` modeli önceden çıkarılmış .npy dosyalarıyla sınıyor.
+    Burada ise her video baştan okunuyor, bu dosyadaki MediaPipe ayarları ve
+    `kareyi_cevir` + `pencereyi_hazirla` ile işleniyor. Doğruluk test
+    sonucuna yakın çıkarsa canlı yolun eğitimle uyumlu olduğu gerçek
+    videoyla da kanıtlanmış olur. Kamera gerekmez.
+
+    Her video tek pencere olarak sınıflandırılıyor (eğitimdeki gibi
+    videonun tamamı -> 64 kare).
+    """
+    import csv
+    cihaz = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model, kayit = modeli_yukle(Path(arg.model), cihaz)
+    adlar = etiket_adlari(kayit)
+    uzunluk = kayit.get("uzunluk", 48)
+    ters = {int(g): int(c) for c, g in kayit["sinif_eslem"].items()}
+    yuz_ind = dudak_indeksleri()
+
+    etiket_yol = PROJE_KOK / "data" / "labels" / "test_labels.csv"
+    with etiket_yol.open(encoding="utf-8") as f:
+        etiketler = {a: int(b) for a, b in csv.reader(f)}
+    adaylar = sorted(a for a, s in etiketler.items() if s in ters)
+    # Kişi ve sınıf çeşitliliği için eşit aralıklı seçim (tekrarlanabilir)
+    adim = max(1, len(adaylar) // arg.video_testi)
+    secilen = adaylar[::adim][:arg.video_testi]
+    print(f"[sınama] {kayit['model_adi']} {kayit['sinif_adedi']} sınıf, "
+          f"{len(secilen)} test videosu, ayna girdi: {arg.ayna_girdi}")
+
+    dogru = dogru5 = 0
+    t0 = time.perf_counter()
+    with mp_holistic.Holistic(static_image_mode=False,
+                              model_complexity=arg.karmasiklik,
+                              smooth_landmarks=True,
+                              refine_face_landmarks=False,
+                              min_detection_confidence=0.5,
+                              min_tracking_confidence=0.5) as holistic:
+        for i, ad in enumerate(secilen, 1):
+            holistic.reset()
+            yakala = cv2.VideoCapture(
+                str(PROJE_KOK / "data" / "raw" / "test" / f"{ad}_color.mp4"))
+            kareler = []
+            while True:
+                okundu, kare = yakala.read()
+                if not okundu:
+                    break
+                if arg.ayna_girdi:
+                    kare = cv2.flip(kare, 1)
+                rgb = cv2.cvtColor(kare, cv2.COLOR_BGR2RGB)
+                rgb.flags.writeable = False
+                kareler.append(kareyi_cevir(holistic.process(rgb), yuz_ind))
+            yakala.release()
+            if not kareler:
+                continue
+            x = pencereyi_hazirla(kareler, uzunluk)
+            with torch.no_grad():
+                cikti = model(torch.from_numpy(x).unsqueeze(0).to(cihaz))[0]
+            ilk5 = cikti.topk(5).indices.tolist()
+            beklenen = ters[etiketler[ad]]
+            dogru += ilk5[0] == beklenen
+            dogru5 += beklenen in ilk5
+            if i % 10 == 0 or i == len(secilen):
+                print(f"  {i:4d}/{len(secilen)}  doğruluk %{dogru/i*100:5.1f}  "
+                      f"ilk-5 %{dogru5/i*100:5.1f}   "
+                      f"(son: {ad} {adlar[beklenen]} -> {adlar[ilk5[0]]})",
+                      flush=True)
+    n = len(secilen)
+    print("-" * 68)
+    print(f"CANLI YOL DOĞRULUĞU: %{dogru/n*100:.1f} (ilk-5 %{dogru5/n*100:.1f}), "
+          f"{n} video, {time.perf_counter()-t0:.0f} sn")
+    return dogru / n
+
+
 # --------------------------------------------------------------- tutarlılık
 
 def tutarlilik_testi() -> bool:
@@ -343,7 +448,7 @@ def tutarlilik_testi() -> bool:
     ham[7:14, 33:54, :] = np.nan          # sol el bir süre kayıp
 
     # --- uygulamanın yolu
-    canli = pencereyi_hazirla([ham[i] for i in range(T)], 48)
+    canli = pencereyi_hazirla([ham[i] for i in range(T)], 64)
 
     # --- veri kümesinin yolu (AutslVeriKumesi.__getitem__ ile aynı adımlar)
     bayrak = varlik_bayraklari(ham)
@@ -352,7 +457,7 @@ def tutarlilik_testi() -> bool:
     tut = [j for j in range(d.shape[1]) if j not in BACAK]
     d = d[:, tut, :]
     oznitelik = np.concatenate([d.reshape(T, -1), bayrak], axis=1)
-    egitim = zaman_ekseninde_ornekle(oznitelik, 48).astype(np.float32)
+    egitim = zaman_ekseninde_ornekle(oznitelik, 64).astype(np.float32)
 
     sonuc = []
     k1 = canli.shape == egitim.shape
@@ -372,9 +477,9 @@ def tutarlilik_testi() -> bool:
     # Farklı kare sayıları aynı uzunluğa inmeli (FPS bağımsızlığı)
     uzunluklar = []
     for n in (20, 37, 60, 90):
-        x = pencereyi_hazirla([ham[i % T] for i in range(n)], 48)
+        x = pencereyi_hazirla([ham[i % T] for i in range(n)], 64)
         uzunluklar.append(x.shape)
-    k4 = len({u for u in uzunluklar}) == 1 and uzunluklar[0][0] == 48
+    k4 = len({u for u in uzunluklar}) == 1 and uzunluklar[0][0] == 64
     print(f"  [{'TAMAM' if k4 else 'HATA'}] 20/37/60/90 karelik pencereler "
           f"hepsi {uzunluklar[0]} oluyor (kamera FPS'i sonucu değiştirmiyor)")
     sonuc.append(k4)
@@ -410,12 +515,21 @@ def main() -> None:
     c.add_argument("--sure", type=float, default=None,
                    help="Kaç saniye çalışsın (ölçüm için)")
     c.add_argument("--tutarlilik-testi", action="store_true")
+    c.add_argument("--video", type=str, default=None,
+                   help="Kamera yerine bu video dosyasını kullan")
+    c.add_argument("--video-testi", type=int, default=None, metavar="N",
+                   help="N adet AUTSL test videosunu canlı yoldan geçirip ölç")
+    c.add_argument("--ayna-girdi", action="store_true",
+                   help="Kareyi MediaPipe'tan ÖNCE aynala (eski davranış)")
     arg = c.parse_args()
 
     if arg.tutarlilik_testi:
         sys.exit(0 if tutarlilik_testi() else 1)
     if not arg.model:
         c.error("--model gerekli (ya da --tutarlilik-testi)")
+    if arg.video_testi:
+        video_testi(arg)
+        return
 
     s = calistir(arg)
     print("\n" + "=" * 60)
