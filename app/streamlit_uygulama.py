@@ -26,7 +26,9 @@ döngüyü durdurur ve `finally` kamerayı serbest bırakır. Uygulama yerel
 
 from __future__ import annotations
 
+import base64
 import csv
+import io
 import json
 import sys
 import time
@@ -118,6 +120,52 @@ def modeller() -> list[Path]:
     return yollar
 
 
+# Görüntüler HTML'e base64 olarak GÖMÜLÜYOR, st.image / st.video ile değil.
+# Neden: streamlit 1.60'ın starlette sunucusunda medya dosyası uç noktası
+# gzip katmanıyla çakışıyor ("Expected ASGI message 'http.response.start',
+# but got 'http.response.body'", ilk denemede 1.662 kez). Kamera kareleri
+# yarım yüklenip ekran titriyordu, örnek videolar hiç açılmıyordu. Gömülü
+# görüntü WebSocket üzerinden gidiyor ve o uç noktaya hiç uğramıyor.
+def resim_html(veri: bytes, mime: str, genislik: str = "100%") -> str:
+    b64 = base64.b64encode(veri).decode("ascii")
+    return (f"<img src='data:{mime};base64,{b64}' "
+            f"style='width:{genislik};border-radius:.4rem'>")
+
+
+def kare_html(kare_bgr: np.ndarray) -> str:
+    ok, jpg = cv2.imencode(".jpg", kare_bgr, [cv2.IMWRITE_JPEG_QUALITY, 75])
+    return resim_html(jpg.tobytes(), "image/jpeg")
+
+
+@st.cache_data(show_spinner="Örnek video hazırlanıyor...")
+def video_gif(yol: str, boyut: int = 256) -> bytes:
+    """AUTSL videosunu hareketli GIF'e çevirir (yarım hız).
+
+    AUTSL videoları MPEG-4 Part 2 (FMP4) kodlu; tarayıcılar bu biçimi
+    oynatamıyor. GIF her tarayıcıda oynar ve ek paket gerektirmez.
+    """
+    from PIL import Image
+    yakala = cv2.VideoCapture(yol)
+    kareler = []
+    while True:
+        ok, kare = yakala.read()
+        if not ok:
+            break
+        kare = cv2.resize(kare, (boyut, boyut))
+        # 64 renge indir: boyut ~5 kat küçülüyor, işaret yine net görünüyor
+        kareler.append(Image.fromarray(cv2.cvtColor(kare, cv2.COLOR_BGR2RGB))
+                       .quantize(64))
+    yakala.release()
+    if not kareler:
+        return b""
+    tampon = io.BytesIO()
+    # İki karede bir kare, 133 ms: 30 FPS videonun yarım hızı, yarı boyut
+    kareler = kareler[::2]
+    kareler[0].save(tampon, format="GIF", save_all=True, append_images=kareler[1:],
+                    duration=133, loop=0, optimize=True)
+    return tampon.getvalue()
+
+
 def sesli_oku(metin: str) -> None:
     """Tarayıcının konuşma sentezi ile Türkçe okur (internet gerekmez)."""
     guvenli = json.dumps(metin)
@@ -200,8 +248,9 @@ with sekme_kelime:
             yol = PROJE_KOK / "data/raw/train" / f"{ad}_color.mp4"
             with sutun:
                 if yol.exists():
-                    st.video(str(yol), loop=True, autoplay=True, muted=True)
-                    st.caption(f"{gorunen(secim)} — {ad.split('_')[0]}")
+                    gif = video_gif(str(yol))
+                    st.markdown(resim_html(gif, "image/gif"), unsafe_allow_html=True)
+                    st.caption(f"{gorunen(secim)} — {ad.split('_')[0]} (yarım hız)")
                 else:
                     st.info(f"Video yok: {yol.name}")
         st.caption("Videodaki kişi sana bakıyor: onun sağ eli ekranın solunda. "
@@ -235,7 +284,9 @@ with sekme_sonuc:
         st.bar_chart({k: v * 100 for k, v in d["kisi_dogruluk"].items()})
         png = PROJE_KOK / "reports" / f"{secili}_test_karmasiklik.png"
         if png.exists():
-            st.image(str(png), caption="Karmaşıklık matrisi (test)")
+            st.markdown(resim_html(png.read_bytes(), "image/png", "70%"),
+                        unsafe_allow_html=True)
+            st.caption("Karmaşıklık matrisi (test)")
     else:
         st.info(f"{secili} için test sonucu yok: "
                 f"python src\\degerlendir.py --model {model_yol.relative_to(PROJE_KOK)}")
@@ -281,9 +332,12 @@ with sekme_canli:
                 f"{gorunen(son['ilk3'][0][0]).upper()}{ek}</h1>"
                 f"<span style='color:{renk}'>güven %{son['ilk3'][0][1]*100:.0f}</span>",
                 unsafe_allow_html=True)
-            with aday_yeri.container():
-                for ad, p in son["ilk3"]:
-                    st.progress(min(1.0, p), text=f"{gorunen(ad)} %{p*100:.0f}")
+            aday_yeri.markdown("".join(
+                f"<div style='margin:.25rem 0'>{gorunen(ad)} %{p*100:.0f}"
+                f"<div style='background:rgba(128,128,128,.2);border-radius:4px'>"
+                f"<div style='width:{p*100:.0f}%;height:10px;background:{renk};"
+                f"border-radius:4px'></div></div></div>"
+                for ad, p in son["ilk3"]), unsafe_allow_html=True)
         cumle_yeri.markdown(
             f"<div style='font-size:1.8rem;font-weight:600;padding:.4rem .8rem;"
             f"background:rgba(128,128,128,.12);border-radius:.5rem;min-height:3rem'>"
@@ -334,7 +388,7 @@ with sekme_canli:
                             ss.cumle = (ss.cumle + [ilk3[0][0]])[-8:]
 
                     gz.iskelet_ve_ayna(kare, sonuc, el_alt_sinir, iskelet, ayna=True)
-                    goruntu.image(kare, channels="BGR")
+                    goruntu.markdown(kare_html(kare), unsafe_allow_html=True)
                     if not gz.kadraj_uygun(sonuc):
                         uyari.warning("⬅️ **Geri çekil**: belin görüntüde olsun. "
                                       "Yakın durunca ellerin kayboluyor.")
