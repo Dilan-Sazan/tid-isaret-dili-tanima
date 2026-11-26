@@ -37,7 +37,9 @@ schtasks /Run /TN TID_nokta_cikar
 :: 5. Degerlendir (kisi bagimsiz test seti)
 .venv\Scripts\python src\degerlendir.py --model models\transformer_42sinif_hastane_en_iyi.pt --bolum test
 
-:: 6. Gercek zamanli calistir (kamera)
+:: 6. Uygulama (Streamlit arayuzu, http://localhost:8501) - ya da uygulama_baslat.bat
+.venv\Scripts\python -m streamlit run app\streamlit_uygulama.py --server.address localhost
+::    ayni tanima, OpenCV penceresinde (gelistirme / teshis icin)
 .venv\Scripts\python app\gercek_zamanli.py --model models\transformer_42sinif_hastane_en_iyi.pt
 
 :: 7. Canli yolu etiketli test videolariyla olc (kamera gerekmez)
@@ -170,8 +172,18 @@ F1 1,00; en zayıflar ben (0,71) ve ilaç (0,72). Eğitim CPU'da ~80 dakika.
 
 ### Gerçek zamanlı uygulama
 
-`app/gercek_zamanli.py`, MediaPipe ve ön işlemede eğitimle **aynı
-fonksiyonları** kullanıyor (`--tutarlilik-testi` farkı 0 olarak doğruluyor).
+İki arayüz, **tek tanıma çekirdeği**:
+
+- `app/streamlit_uygulama.py` — kullanıcı arayüzü (`uygulama_baslat.bat`).
+  Üç sekme: **Canlı tanıma** (kamera, tanınan kelime, ilk 3 aday, oluşan cümle,
+  tarayıcının Türkçe sesiyle **sesli okuma**), **Kelimeler** (42 kelime
+  kategorileriyle; seçilen kelimenin AUTSL'den iki kişiyle örnek videosu),
+  **Sonuçlar** (test tabloları, kişi bazında doğruluk, karmaşıklık matrisi).
+- `app/gercek_zamanli.py` — OpenCV penceresi; geliştirme, ölçüm ve teşhis
+  araçları (`--video-testi`, `--kesit-kaydet`, `--tutarlilik-testi`).
+
+İkisi de aynı `KesitTanici` sınıfını ve eğitimle **aynı ön işleme
+fonksiyonlarını** kullanıyor (`--tutarlilik-testi` farkı 0 olarak doğruluyor).
 
 **Canlı yol, etiketli videolarla ölçüldü** (`--video-testi`): test videoları
 uygulamanın kendi koduyla baştan işlendi.
@@ -207,8 +219,21 @@ kullanıcı, kesit kayıtları `--kesit-kaydet` ile ölçüldü):
    yapmasından ve kamera koşullarından geliyor. Olası iyileştirme: kullanıcının
    her kelimeyi 5–10 kez yaptığı örneklerle kısa ince ayar (kişiye uyarlama).
 
-Hız (laptop CPU): 12–19 kare/sn. Darboğaz MediaPipe (47–68 ms/kare); model
-6–7 ms, ön işleme 1,6 ms.
+6. **Boştaki el de görünmeli.** Tek elle yapılan "ben" Streamlit'te çoğunlukla
+   "kötü" çıktı. Ölçüm: kalça görüntünün %93'ünde (alt kenarda) iken işaret
+   yapmayan el **hiçbir karede** bulunamadı (%0); AUTSL'de bu el kalça yanında
+   duruyor ve %92–100 karede bulunuyor. Kullanıcı kalça %83'e gelecek kadar
+   geri çekilince boştaki el %100 bulundu ve "ben" 6 denemenin **6'sında**
+   birinci tahmin oldu (4'ü güven eşiğinin üstünde). "Geri çekil" uyarısının
+   sınırı bu ölçüme göre %95'ten %85'e indirildi.
+
+Hız (laptop CPU): 15–20 kare/sn. Darboğaz MediaPipe (40–55 ms/kare); model
+6–7 ms, ön işleme 1,6 ms. Aynı model 226 kelimede de 15 ms altında.
+
+**Önerilen kurulum:** kameradan ~2 m, kalça ve dinlenen eller görüntüde,
+ışık önden, laptop şarjda. Laptopu biraz yükseltmek (kamera aşağı baksın)
+kalçayı kadrajda tutarken yaklaşmayı sağlar; çok uzakta (omuz genişliği
+görüntünün %8'i, AUTSL'de %21) eller küçülüp yer yer kayboluyor.
 
 ---
 
@@ -260,9 +285,26 @@ konsola bağlı çalıştırıldığında beş kez konsol sinyaliyle öldü
 gönderilemiyor. `nokta_cikar_baslat.bat` ve `TID_nokta_cikar` zamanlanmış
 görevi bunu yapıyor.
 
+**Streamlit 1.60'ta medya uç noktası hatalı.** `st.image`/`st.video` dosyaları
+bir HTTP uç noktasından sunuyor ve bu uç nokta gzip katmanıyla çakışıyor
+(`Expected ASGI message 'http.response.start', but got 'http.response.body'`,
+ilk denemede 1.662 kez). Sonuç: kamera görüntüsü titriyor, videolar açılmıyor.
+Görüntüler bu yüzden HTML'e **base64 gömülü** gönderiliyor (WebSocket üzerinden).
+AUTSL videoları MPEG-4 Part 2 (FMP4) kodlu ve tarayıcılar oynatamıyor; örnek
+videolar **GIF'e** çevriliyor.
+
+**Pilde Windows arka plan sürecini kısıyor.** Streamlit'te tanıma penceresiz
+bir süreçte, önde tarayıcı var; Windows 11 "verimlilik modu" (EcoQoS) bu
+süreci kıstı: MediaPipe 40 → 950 ms/kare, FPS 18 → 1–3, bir işaretten 5–15 kare
+kaldı. Uygulama açılışta `SetProcessInformation(ProcessPowerThrottling)` ile
+bunu kapatıyor (yönetici izni gerekmez; ctypes'ta argüman türleri açıkça
+verilmeli, yoksa 64 bitte süreç tanıtıcısı bozuluyor).
+
 **Bellek, işçi sayısını sınırlar.** 15,4 GB RAM'de 6 işçi uygun. 8 ve 12 işçi
 denendi: sistem takasa düşüyor ve hız 0,7'den 0,1 video/sn'ye **çöküyor**.
-Daha fazla işçi daha hızlı değil, daha yavaş.
+Daha fazla işçi daha hızlı değil, daha yavaş. Eğitimde de aynı ders:
+`--paket --isci 2` ~7,5 GB RAM tuttu (her işçi paketi ayrıca açıyor); yerel
+eğitimde `--isci 0` ve tek tek `.npy` okuma ~0,5 GB ile aynı hızda.
 
 ---
 
@@ -274,7 +316,7 @@ Daha fazla işçi daha hızlı değil, daha yavaş.
 | `data/processed/{train,val,test}/` | Nokta dizileri `.npy` (depoya girmez) |
 | `data/labels/` | Etiket CSV'leri ve 226 işaretin TR/EN listesi |
 | `src/` | Python modülleri |
-| `app/` | Gerçek zamanlı uygulama |
+| `app/` | `streamlit_uygulama.py` (arayüz), `gercek_zamanli.py` (tanıma çekirdeği, OpenCV penceresi, ölçüm araçları) |
 | `models/` | Eğitilmiş model ağırlıkları |
 | `reports/` | Grafikler, karmaşıklık matrisleri, ölçüm raporları |
 | `notebooks/` | Analiz defterleri |
@@ -287,5 +329,8 @@ Planın yedi adımı tamam: nokta çıkarma (36.302 video), normalizasyon, 50 ve
 226 kelime, LSTM/GRU/Transformer karşılaştırması, veri artırma (etkisi
 ölçüldü), kişi bağımsız test, gerçek zamanlı kamera uygulaması.
 
-Açık kalanlar: Transformer 226 kelime (GPU gerekli), Streamlit arayüzü
-(şu an OpenCV penceresi), kişiye uyarlama (isteğe bağlı).
+Uygulama: Streamlit arayüzü (canlı tanıma, kelime örnekleri, sonuçlar,
+sesli okuma) ve 42 kelimelik hastane iletişim seti.
+
+Açık kalanlar: Transformer 226 kelime (GPU gerekli, defterde hücresi hazır),
+kişiye uyarlama (isteğe bağlı), tez metni.
