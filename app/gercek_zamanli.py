@@ -366,7 +366,8 @@ def el_aktif(nokta: np.ndarray, alt_sinir: float) -> bool:
     bırakılmış el dinlenme konumudur. Sınır omuz genişliği cinsinden
     (`alt_sinir` x omuz genişliği), böylece kameraya uzaklıktan bağımsız.
     "ben" gibi göğse dokunan işaretler omuzun ~0,5 omuz genişliği altında
-    kalıyor; varsayılan 1,3 bunları kapsıyor.
+    kalıyor. Varsayılan 1,0: ilk denemede 1,3 masada oturan kullanıcının
+    dinlenen ellerini "aktif" saydı ve kayıt 4 sn sınırına kadar sürdü.
     """
     bilekler = [nokta[33 + 0], nokta[54 + 0]]        # sol / sağ el bileği
     bilekler = [b for b in bilekler if not np.isnan(b[0])]
@@ -481,6 +482,13 @@ def calistir_kesit(arg) -> dict:
                                        ilk3[0][1], ilk3)
                         if kesin:
                             cumle = (cumle + [ilk3[0][0]])[-6:]
+                        if arg.kesit_kaydet:
+                            # Teshis icin: canli kesitin ham noktalarini sakla
+                            # (AUTSL ile kadraj/el tespiti karsilastirmasi).
+                            klasor = Path(arg.kesit_kaydet)
+                            klasor.mkdir(parents=True, exist_ok=True)
+                            np.save(klasor / f"{sayac['tahmin']:03d}_{ilk3[0][0]}.npy",
+                                    np.stack([k for _, k in kesit]).astype(np.float32))
                         print(f"[{time.perf_counter()-t_baslangic:6.1f} sn] "
                               f"işaret {sure_isaret:.1f} sn, {len(kesit)} kare -> "
                               + "  ".join(f"{a} %{p*100:.0f}" for a, p in ilk3)
@@ -518,10 +526,37 @@ def kesit_ekrani_ciz(kare, sonuc, durum, sonuc_metni, cumle, sayac, t0, arg):
                     kare, el, mp_holistic.HAND_CONNECTIONS,
                     landmark_drawing_spec=mp_stil.get_default_hand_landmarks_style(),
                     connection_drawing_spec=mp_stil.get_default_hand_connections_style())
+    # El cizgisi: bilek bu cizginin ALTINDAYSA el dinlenmede (HAZIR).
+    # Kullanici sinirin nerede oldugunu gorsun diye cizilir (ilk denemede
+    # masadaki eller sinirin ustunde kalip kayit hic bitmedi).
+    h, w = kare.shape[:2]
+    if sonuc.pose_landmarks:
+        lm = sonuc.pose_landmarks.landmark
+        sol, sag = lm[11], lm[12]
+        genislik = float(np.hypot(sol.x - sag.x, sol.y - sag.y))
+        cizgi_y = int(((sol.y + sag.y) / 2 + arg.el_alt_sinir * genislik) * h)
+        if 0 < cizgi_y < h:
+            for x0 in range(0, w, 30):
+                cv2.line(kare, (x0, cizgi_y), (x0 + 15, cizgi_y), (0, 255, 255), 2)
     if not arg.ayna_girdi and not arg.video:
         kare[:] = cv2.flip(kare, 1)
+    if sonuc.pose_landmarks and 0 < cizgi_y < h:
+        cv2.putText(kare, "eller bu cizginin altinda (belde, gorunur) = HAZIR", (12, cizgi_y - 8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
 
-    h, w = kare.shape[:2]
+    # Kadraj uyarisi. Canli teshis (26 Kasim): kullanici laptopa yakin oturunca
+    # kalca kadraj disindaydi, sol el karelerin %16'sinda, sag el %52'sinde
+    # bulundu; AUTSL'de iki el de %85-95 bulunuyor (kisi uzakta, eller bel
+    # hizasinda gorunur). Model hep iki el gordugu icin bu fark tanimayi bozuyor.
+    if sonuc.pose_landmarks:
+        lm = sonuc.pose_landmarks.landmark
+        kalca_y = (lm[23].y + lm[24].y) / 2
+        if kalca_y > 0.95:
+            cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 5, cv2.LINE_AA)
+            cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
+
     kelime, guven, ilk3 = sonuc_metni
     cv2.rectangle(kare, (0, 0), (w, 70), (0, 0, 0), -1)
     if kelime:
@@ -717,7 +752,7 @@ def main() -> None:
     c.add_argument("--mod", choices=["kesit", "kayan"], default="kesit",
                    help="kesit: el kalkinca kayit, inince tahmin (varsayilan); "
                         "kayan: son N saniyeyi surekli siniflandir (ilk surum)")
-    c.add_argument("--el-alt-sinir", type=float, default=1.3,
+    c.add_argument("--el-alt-sinir", type=float, default=1.0,
                    help="Bilek omuzun bu kadar omuz genisligi altindaysa el "
                         "dinlenmede sayilir")
     c.add_argument("--bitis-bekleme", type=float, default=0.4,
@@ -725,6 +760,8 @@ def main() -> None:
     c.add_argument("--on-pay", type=float, default=0.3,
                    help="Kayda el kalkmadan onceki kac saniye eklensin")
     c.add_argument("--en-kisa-isaret", type=float, default=0.5)
+    c.add_argument("--kesit-kaydet", type=str, default=None, metavar="KLASOR",
+                   help="Her isaret kesitinin ham noktalarini bu klasore .npy kaydet")
     c.add_argument("--el-izle", action="store_true",
                    help="Her karede el aktif mi yazdir (ayar icin)")
     c.add_argument("--en-uzun-isaret", type=float, default=4.0)
