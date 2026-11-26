@@ -428,6 +428,134 @@ def eller_durgun(kesit: list, simdi: float, sure: float, esik: float) -> bool:
     return (max(aciklik) < esik) if aciklik else True
 
 
+class KesitTanici:
+    """İşaret kesiti durum makinesi + sınıflandırma (arayüzden bağımsız).
+
+    OpenCV penceresi (`calistir_kesit`) ve Streamlit arayüzü
+    (`app/streamlit_uygulama.py`) AYNI sınıfı kullanıyor; böylece canlı
+    denemede ölçülerek yapılan ayarlar (ayna ortalaması, hareketsizlikle
+    bitiş, el çizgisi) iki arayüzde de birebir geçerli.
+
+    Her kare için `adim(nokta, simdi)` çağrılır. Bir işaret bittiğinde
+    sonuç sözlüğü döner, aksi halde None.
+    """
+
+    def __init__(self, model, kayit: dict, cihaz, *, guven_esigi=0.35,
+                 el_alt_sinir=1.0, bitis_bekleme=0.4, on_pay=0.3,
+                 en_kisa_isaret=0.5, en_uzun_isaret=4.0, durgun_sure=0.7,
+                 durgun_esik=0.08, ayna_ortalama=True):
+        self.model, self.kayit, self.cihaz = model, kayit, cihaz
+        self.adlar = etiket_adlari(kayit)
+        self.uzunluk = kayit.get("uzunluk", 64)
+        self.guven_esigi = guven_esigi
+        self.el_alt_sinir = el_alt_sinir
+        self.bitis_bekleme = bitis_bekleme
+        self.on_pay = on_pay
+        self.en_kisa_isaret = en_kisa_isaret
+        self.en_uzun_isaret = en_uzun_isaret
+        self.durgun_sure = durgun_sure
+        self.durgun_esik = durgun_esik
+        self.ayna_ortalama = ayna_ortalama
+        self.sifirla()
+
+    def sifirla(self) -> None:
+        self.durum = "HAZIR"
+        self.on_tampon: deque = deque()   # HAZIR durumundaki son kareler (ön pay)
+        self.kesit: list = []             # (zaman, nokta) KAYIT sırasında
+        self.aktif_sayac = 0
+        self.son_aktif = 0.0
+
+    def adim(self, nokta, simdi: float, akis_bitti: bool = False):
+        """Bir kare işle. Akış bittiyse (video sonu) nokta=None verilebilir."""
+        if akis_bitti:
+            if self.durum != "KAYIT" or not self.kesit:
+                return None
+            simdi, aktif = self.kesit[-1][0] + 1e-3, False
+        else:
+            aktif = el_aktif(nokta, self.el_alt_sinir)
+
+        if self.durum == "HAZIR":
+            self.on_tampon.append((simdi, nokta))
+            while self.on_tampon and simdi - self.on_tampon[0][0] > self.on_pay:
+                self.on_tampon.popleft()
+            self.aktif_sayac = self.aktif_sayac + 1 if aktif else 0
+            if self.aktif_sayac >= 3:        # tek karelik yanlış tespiti yoksay
+                self.durum = "KAYIT"
+                self.kesit = list(self.on_tampon)
+                self.son_aktif = simdi
+            return None
+
+        # KAYIT
+        if not akis_bitti:
+            self.kesit.append((simdi, nokta))
+        if aktif:
+            self.son_aktif = simdi
+        sure_isaret = simdi - self.kesit[0][0]
+        durgun = (sure_isaret >= self.en_kisa_isaret + self.durgun_sure
+                  and eller_durgun(self.kesit, simdi, self.durgun_sure,
+                                   self.durgun_esik))
+        bitti = (akis_bitti
+                 or simdi - self.son_aktif > self.bitis_bekleme
+                 or durgun
+                 or sure_isaret > self.en_uzun_isaret)
+        if not bitti:
+            return None
+
+        kesit = self.kesit
+        self.durum, self.aktif_sayac = "HAZIR", 0
+        self.on_tampon.clear()
+        if sure_isaret < self.en_kisa_isaret:
+            return None
+        kareler = [k for _, k in kesit]
+        olas = olasilik_hesapla(self.model, kareler, self.uzunluk, self.cihaz,
+                                self.ayna_ortalama)
+        sira = olas.argsort()[::-1][:3]
+        ilk3 = [(self.adlar.get(int(i), str(i)), float(olas[i])) for i in sira]
+        return {"ilk3": ilk3, "kesin": ilk3[0][1] >= self.guven_esigi,
+                "sure": sure_isaret, "kare": len(kareler),
+                "noktalar": np.stack(kareler).astype(np.float32)}
+
+
+def kadraj_uygun(sonuc) -> bool:
+    """Bel kadrajda mı? (Canlı teşhis: yakın oturunca eller kayboluyor.)"""
+    if not sonuc.pose_landmarks:
+        return True
+    lm = sonuc.pose_landmarks.landmark
+    return (lm[23].y + lm[24].y) / 2 <= 0.95
+
+
+def iskelet_ve_ayna(kare, sonuc, el_alt_sinir: float, iskelet: bool = True,
+                    ayna: bool = True) -> None:
+    """Kareye (YERİNDE) iskelet ve el çizgisini çizer, sonra aynalar.
+
+    İskelet MediaPipe'ın gördüğü çevrilmemiş kareye çizilir; kullanıcı
+    kendini aynadaki gibi görsün diye en son çevrilir.
+    """
+    if iskelet:
+        if sonuc.pose_landmarks:
+            mp_cizim.draw_landmarks(
+                kare, sonuc.pose_landmarks, mp_holistic.POSE_CONNECTIONS,
+                landmark_drawing_spec=mp_stil.get_default_pose_landmarks_style())
+        for el in (sonuc.left_hand_landmarks, sonuc.right_hand_landmarks):
+            if el:
+                mp_cizim.draw_landmarks(
+                    kare, el, mp_holistic.HAND_CONNECTIONS,
+                    landmark_drawing_spec=mp_stil.get_default_hand_landmarks_style(),
+                    connection_drawing_spec=mp_stil.get_default_hand_connections_style())
+    # El cizgisi: bilek bu cizginin ALTINDAYSA el dinlenmede (HAZIR).
+    h, w = kare.shape[:2]
+    if sonuc.pose_landmarks:
+        lm = sonuc.pose_landmarks.landmark
+        sol, sag = lm[11], lm[12]
+        genislik = float(np.hypot(sol.x - sag.x, sol.y - sag.y))
+        cizgi_y = int(((sol.y + sag.y) / 2 + el_alt_sinir * genislik) * h)
+        if 0 < cizgi_y < h:
+            for x0 in range(0, w, 30):
+                cv2.line(kare, (x0, cizgi_y), (x0 + 15, cizgi_y), (0, 255, 255), 2)
+    if ayna:
+        kare[:] = cv2.flip(kare, 1)
+
+
 def calistir_kesit(arg) -> dict:
     """İşareti baştan sona yakalayıp TEK seferde sınıflandıran mod (varsayılan).
 
@@ -458,9 +586,13 @@ def calistir_kesit(arg) -> dict:
         sys.exit(f"[hata] Kaynak açılamadı: {kaynak}")
     video_fps = (yakala.get(cv2.CAP_PROP_FPS) or 30.0) if arg.video else None
 
-    on_tampon: deque = deque()        # HAZIR durumundaki son kareler (ön pay)
-    kesit: list = []                  # (zaman, nokta) KAYIT sırasında
-    durum, aktif_sayac, son_aktif = "HAZIR", 0, 0.0
+    tanici = KesitTanici(model, kayit, cihaz, guven_esigi=arg.guven_esigi,
+                         el_alt_sinir=arg.el_alt_sinir,
+                         bitis_bekleme=arg.bitis_bekleme, on_pay=arg.on_pay,
+                         en_kisa_isaret=arg.en_kisa_isaret,
+                         en_uzun_isaret=arg.en_uzun_isaret,
+                         durgun_sure=arg.durgun_sure, durgun_esik=arg.durgun_esik,
+                         ayna_ortalama=arg.ayna_ortalama)
     sonuc_metni = ("", 0.0, [])       # son tanınan kelime
     cumle: list[str] = []
     sayac = {"kare": 0, "tahmin": 0}
@@ -478,13 +610,10 @@ def calistir_kesit(arg) -> dict:
             okundu, kare = yakala.read()
             akis_bitti = not okundu
             if akis_bitti:
-                # Video bitti: kayıt sürüyorsa yarım kalan kesiti yine de
-                # sınıflandır (AUTSL kliplerinde eller son karede hâlâ kalkık
-                # olabiliyor).
-                if durum != "KAYIT":
-                    break
-                simdi = kesit[-1][0] + 1e-3
-                nokta, aktif = kesit[-1][1], False
+                # Video bitti: kayıt sürüyorsa yarım kalan kesit yine de
+                # sınıflandırılır (AUTSL kliplerinde eller son karede hâlâ
+                # kalkık olabiliyor).
+                olay = tanici.adim(None, 0.0, akis_bitti=True)
             else:
                 if arg.ayna_girdi:
                     kare = cv2.flip(kare, 1)
@@ -495,55 +624,31 @@ def calistir_kesit(arg) -> dict:
                          else time.perf_counter())
                 sayac["kare"] += 1
                 nokta = kareyi_cevir(sonuc, yuz_ind)
-                aktif = el_aktif(nokta, arg.el_alt_sinir)
                 if arg.el_izle:
-                    print(f"  kare {sayac['kare']:3d} aktif={int(aktif)} durum={durum}")
+                    print(f"  kare {sayac['kare']:3d} "
+                          f"aktif={int(el_aktif(nokta, arg.el_alt_sinir))} "
+                          f"durum={tanici.durum}")
+                olay = tanici.adim(nokta, simdi)
 
-            if durum == "HAZIR":
-                on_tampon.append((simdi, nokta))
-                while on_tampon and simdi - on_tampon[0][0] > arg.on_pay:
-                    on_tampon.popleft()
-                aktif_sayac = aktif_sayac + 1 if aktif else 0
-                if aktif_sayac >= 3:              # tek karelik yanlış tespiti yoksay
-                    durum, kesit, son_aktif = "KAYIT", list(on_tampon), simdi
-            else:                                  # KAYIT
-                if not akis_bitti:
-                    kesit.append((simdi, nokta))
-                if aktif:
-                    son_aktif = simdi
-                sure_isaret = simdi - kesit[0][0]
-                durgun = (sure_isaret >= arg.en_kisa_isaret + arg.durgun_sure
-                          and eller_durgun(kesit, simdi, arg.durgun_sure,
-                                           arg.durgun_esik))
-                bitti = (akis_bitti
-                         or simdi - son_aktif > arg.bitis_bekleme
-                         or durgun
-                         or sure_isaret > arg.en_uzun_isaret)
-                if bitti:
-                    if sure_isaret >= arg.en_kisa_isaret:
-                        olas = olasilik_hesapla(model, [k for _, k in kesit],
-                                                uzunluk, cihaz, arg.ayna_ortalama)
-                        sira = olas.argsort()[::-1][:3]
-                        ilk3 = [(adlar.get(int(i), str(i)), float(olas[i])) for i in sira]
-                        sayac["tahmin"] += 1
-                        kesin = ilk3[0][1] >= arg.guven_esigi
-                        sonuc_metni = (ilk3[0][0] if kesin else f"{ilk3[0][0]} ?",
-                                       ilk3[0][1], ilk3)
-                        if kesin:
-                            cumle = (cumle + [ilk3[0][0]])[-6:]
-                        if arg.kesit_kaydet:
-                            # Teshis icin: canli kesitin ham noktalarini sakla
-                            # (AUTSL ile kadraj/el tespiti karsilastirmasi).
-                            klasor = Path(arg.kesit_kaydet)
-                            klasor.mkdir(parents=True, exist_ok=True)
-                            np.save(klasor / f"{sayac['tahmin']:03d}_{ilk3[0][0]}.npy",
-                                    np.stack([k for _, k in kesit]).astype(np.float32))
-                        print(f"[{time.perf_counter()-t_baslangic:6.1f} sn] "
-                              f"işaret {sure_isaret:.1f} sn, {len(kesit)} kare -> "
-                              + "  ".join(f"{a} %{p*100:.0f}" for a, p in ilk3)
-                              + ("" if kesin else "   (emin değil)"), flush=True)
-                    durum, aktif_sayac = "HAZIR", 0
-                    on_tampon.clear()
+            if olay is not None:
+                ilk3, kesin = olay["ilk3"], olay["kesin"]
+                sayac["tahmin"] += 1
+                sonuc_metni = (ilk3[0][0] if kesin else f"{ilk3[0][0]} ?",
+                               ilk3[0][1], ilk3)
+                if kesin:
+                    cumle = (cumle + [ilk3[0][0]])[-6:]
+                if arg.kesit_kaydet:
+                    # Teshis icin: canli kesitin ham noktalarini sakla
+                    # (AUTSL ile kadraj/el tespiti karsilastirmasi).
+                    klasor = Path(arg.kesit_kaydet)
+                    klasor.mkdir(parents=True, exist_ok=True)
+                    np.save(klasor / f"{sayac['tahmin']:03d}_{ilk3[0][0]}.npy",
+                            olay["noktalar"])
+                print(f"[{time.perf_counter()-t_baslangic:6.1f} sn] "
+                      f"işaret {olay['sure']:.1f} sn, {olay['kare']} kare -> "
+                      + "  ".join(f"{a} %{p*100:.0f}" for a, p in ilk3)
+                      + ("" if kesin else "   (emin değil)"), flush=True)
+            durum = tanici.durum
             if akis_bitti:
                 break
 
@@ -564,31 +669,14 @@ def calistir_kesit(arg) -> dict:
 
 
 def kesit_ekrani_ciz(kare, sonuc, durum, sonuc_metni, cumle, sayac, t0, arg):
-    if arg.iskelet_ciz:
-        if sonuc.pose_landmarks:
-            mp_cizim.draw_landmarks(
-                kare, sonuc.pose_landmarks, mp_holistic.POSE_CONNECTIONS,
-                landmark_drawing_spec=mp_stil.get_default_pose_landmarks_style())
-        for el in (sonuc.left_hand_landmarks, sonuc.right_hand_landmarks):
-            if el:
-                mp_cizim.draw_landmarks(
-                    kare, el, mp_holistic.HAND_CONNECTIONS,
-                    landmark_drawing_spec=mp_stil.get_default_hand_landmarks_style(),
-                    connection_drawing_spec=mp_stil.get_default_hand_connections_style())
-    # El cizgisi: bilek bu cizginin ALTINDAYSA el dinlenmede (HAZIR).
-    # Kullanici sinirin nerede oldugunu gorsun diye cizilir (ilk denemede
-    # masadaki eller sinirin ustunde kalip kayit hic bitmedi).
+    iskelet_ve_ayna(kare, sonuc, arg.el_alt_sinir, arg.iskelet_ciz,
+                    ayna=not arg.ayna_girdi and not arg.video)
     h, w = kare.shape[:2]
+    cizgi_y = -1
     if sonuc.pose_landmarks:
         lm = sonuc.pose_landmarks.landmark
-        sol, sag = lm[11], lm[12]
-        genislik = float(np.hypot(sol.x - sag.x, sol.y - sag.y))
-        cizgi_y = int(((sol.y + sag.y) / 2 + arg.el_alt_sinir * genislik) * h)
-        if 0 < cizgi_y < h:
-            for x0 in range(0, w, 30):
-                cv2.line(kare, (x0, cizgi_y), (x0 + 15, cizgi_y), (0, 255, 255), 2)
-    if not arg.ayna_girdi and not arg.video:
-        kare[:] = cv2.flip(kare, 1)
+        genislik = float(np.hypot(lm[11].x - lm[12].x, lm[11].y - lm[12].y))
+        cizgi_y = int(((lm[11].y + lm[12].y) / 2 + arg.el_alt_sinir * genislik) * h)
     if sonuc.pose_landmarks and 0 < cizgi_y < h:
         cv2.putText(kare, "eller bu cizginin altinda (belde, gorunur) = HAZIR", (12, cizgi_y - 8),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1, cv2.LINE_AA)
@@ -597,14 +685,11 @@ def kesit_ekrani_ciz(kare, sonuc, durum, sonuc_metni, cumle, sayac, t0, arg):
     # kalca kadraj disindaydi, sol el karelerin %16'sinda, sag el %52'sinde
     # bulundu; AUTSL'de iki el de %85-95 bulunuyor (kisi uzakta, eller bel
     # hizasinda gorunur). Model hep iki el gordugu icin bu fark tanimayi bozuyor.
-    if sonuc.pose_landmarks:
-        lm = sonuc.pose_landmarks.landmark
-        kalca_y = (lm[23].y + lm[24].y) / 2
-        if kalca_y > 0.95:
-            cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 5, cv2.LINE_AA)
-            cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
+    if not kadraj_uygun(sonuc):
+        cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 5, cv2.LINE_AA)
+        cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
 
     # El gostergesi: MediaPipe eli bu karede buldu mu? Canli teshiste
     # "tuvalet" denemelerinde isaret yapan el karelerin %0-28'inde bulundu ve
