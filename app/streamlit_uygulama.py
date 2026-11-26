@@ -388,7 +388,8 @@ with sekme_canli:
                           f"kullanıyor olabilir; kapatıp anahtarı yeniden aç.")
             st.stop()
         t0, kare_say, son_panel, son_kare = time.perf_counter(), 0, 0.0, 0.0
-        olcum = {"mediapipe": 0.0, "gosterim": 0.0, "kare": 0, "t": time.perf_counter()}
+        olcum = {"mediapipe": 0.0, "gosterim": 0.0, "kare": 0, "t": time.perf_counter(),
+                 "sol": 0, "sag": 0, "aktif": 0, "omuz": [], "kalca": []}
         try:
             with gz.mp_holistic.Holistic(static_image_mode=False, model_complexity=1,
                                          smooth_landmarks=True,
@@ -409,8 +410,15 @@ with sekme_canli:
                     olcum["mediapipe"] += time.perf_counter() - t_mp
                     olcum["kare"] += 1
                     kare_say += 1
-                    olay = tanici.adim(gz.kareyi_cevir(sonuc, yuz_ind),
-                                       time.perf_counter())
+                    nokta = gz.kareyi_cevir(sonuc, yuz_ind)
+                    # Teshis: el bulundu mu, el "aktif" mi, kadraj
+                    olcum["sol"] += sonuc.left_hand_landmarks is not None
+                    olcum["sag"] += sonuc.right_hand_landmarks is not None
+                    olcum["aktif"] += gz.el_aktif(nokta, el_alt_sinir)
+                    if not np.isnan(nokta[11, 0]) and not np.isnan(nokta[12, 0]):
+                        olcum["omuz"].append(float(np.linalg.norm(nokta[11, :2] - nokta[12, :2])))
+                        olcum["kalca"].append(float(np.nanmean(nokta[[23, 24], 1])))
+                    olay = tanici.adim(nokta, time.perf_counter())
                     if olay is not None:
                         ilk3, kesin = olay["ilk3"], olay["kesin"]
                         # Teshis kaydi (sunucu gunlugu + kesit noktalari)
@@ -443,10 +451,13 @@ with sekme_canli:
                         n = max(olcum["kare"], 1)
                         gecen = time.perf_counter() - olcum["t"]
                         print(f"[st-hiz] FPS {n/gecen:.1f}  mediapipe "
-                              f"{olcum['mediapipe']/n*1000:.0f} ms/kare  gosterim "
-                              f"{olcum['gosterim']/n*1000:.0f} ms/kare", flush=True)
-                        olcum.update(mediapipe=0.0, gosterim=0.0, kare=0,
-                                     t=time.perf_counter())
+                              f"{olcum['mediapipe']/n*1000:.0f} ms  | sol el %{olcum['sol']/n*100:.0f}"
+                              f"  sag el %{olcum['sag']/n*100:.0f}  aktif %{olcum['aktif']/n*100:.0f}"
+                              f"  omuz {np.median(olcum['omuz']) if olcum['omuz'] else float('nan'):.2f}"
+                              f"  kalca {np.median(olcum['kalca']) if olcum['kalca'] else float('nan'):.2f}"
+                              f"  durum {tanici.durum}", flush=True)
+                        olcum.update(mediapipe=0.0, gosterim=0.0, kare=0, sol=0, sag=0,
+                                     aktif=0, omuz=[], kalca=[], t=time.perf_counter())
                     if not gz.kadraj_uygun(sonuc):
                         uyari.warning("⬅️ **Geri çekil**: kalçan ve dinlenen ellerin "
                                       "görüntüde olsun. Tek elle işaret yaparken "
