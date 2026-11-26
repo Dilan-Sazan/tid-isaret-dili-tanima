@@ -557,6 +557,19 @@ def kesit_ekrani_ciz(kare, sonuc, durum, sonuc_metni, cumle, sayac, t0, arg):
             cv2.putText(kare, "GERI CEKIL: belin goruntude olsun", (12, 135),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2, cv2.LINE_AA)
 
+    # El gostergesi: MediaPipe eli bu karede buldu mu? Canli teshiste
+    # "tuvalet" denemelerinde isaret yapan el karelerin %0-28'inde bulundu ve
+    # model "ozur_dilemek" dedi; "doktor"da eller %66-94 bulundu ve dogru
+    # tanindi. Kullanici eli kaybolunca bunu ekranda gorsun.
+    # (Ekran aynali oldugu icin kisinin sag eli ekranin sag tarafinda.)
+    for i, (ad, el) in enumerate((("SOL EL", sonuc.left_hand_landmarks),
+                                  ("SAG EL", sonuc.right_hand_landmarks))):
+        renk = (0, 200, 0) if el else (0, 0, 255)
+        x0 = 12 if i == 0 else w - 120
+        cv2.rectangle(kare, (x0, 150), (x0 + 108, 180), renk, -1)
+        cv2.putText(kare, ad, (x0 + 10, 172), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
+                    (255, 255, 255), 2, cv2.LINE_AA)
+
     kelime, guven, ilk3 = sonuc_metni
     cv2.rectangle(kare, (0, 0), (w, 70), (0, 0, 0), -1)
     if kelime:
