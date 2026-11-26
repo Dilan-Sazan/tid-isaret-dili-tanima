@@ -29,14 +29,19 @@ schtasks /Run /TN TID_nokta_cikar
 :: 3. Veriyi incele
 .venv\Scripts\python src\veri_analizi.py --bolum val
 
-:: 4. Egit
-.venv\Scripts\python src\egit.py --model lstm --sinif-sayisi 50 --artirma
+:: 4. Egit (hastane iletisim seti, 42 kelime; CPU'da ~80 dk)
+.venv\Scripts\python src\egit.py --model transformer --sinif-listesi hastane --artirma --yigin 64
+::    ilk 50 kelime / 226 kelimenin tamami (GPU onerilir: notebooks\colab_egitim.ipynb)
+.venv\Scripts\python src\egit.py --model transformer --sinif-sayisi 50 --artirma
 
-:: 5. Degerlendir
-.venv\Scripts\python src\degerlendir.py --model models\lstm_50sinif_en_iyi.pt --bolum test
+:: 5. Degerlendir (kisi bagimsiz test seti)
+.venv\Scripts\python src\degerlendir.py --model models\transformer_42sinif_hastane_en_iyi.pt --bolum test
 
-:: 6. Gercek zamanli calistir
-.venv\Scripts\python app\gercek_zamanli.py --model models\lstm_50sinif_en_iyi.pt
+:: 6. Gercek zamanli calistir (kamera)
+.venv\Scripts\python app\gercek_zamanli.py --model models\transformer_42sinif_hastane_en_iyi.pt
+
+:: 7. Canli yolu etiketli test videolariyla olc (kamera gerekmez)
+.venv\Scripts\python app\gercek_zamanli.py --model models\transformer_42sinif_hastane_en_iyi.pt --video-testi 100
 ```
 
 Her modülün kendini sınaması var ve çoğu veri olmadan da çalışır:
@@ -104,6 +109,106 @@ video (512x512, 30 FPS)
 | `src/degerlendir.py` | Değerlendirme ve raporlar |
 | `app/gercek_zamanli.py` | Kamera uygulaması |
 | `src/test_mediapipe.py` | MediaPipe kurulum testi |
+
+---
+
+## Sonuçlar
+
+Bütün sonuçlar **kişi bağımsız**: test setindeki 6 kişi eğitimde hiç yok
+(eğitim 31, doğrulama 6, test 6 farklı kişi; çakışma defterde ayrıca
+sınanıyor). Ayrıntılı tablolar `reports/*_test_*` dosyalarında: sınıf bazında
+F1, kişi bazında doğruluk, en çok karışan çiftler, karmaşıklık matrisi.
+
+### Model karşılaştırması
+
+| Model | Kelime | Doğrulama | **Test** | Test ilk-5 | Makro F1 |
+|---|---|---|---|---|---|
+| **Transformer** | 50 | %94,97 | **%92,16** | %99,28 | 0,920 |
+| GRU | 50 | %89,13 | – | – | – |
+| LSTM | 50 | %88,62 | %86,01 | %99,03 | 0,861 |
+| LSTM, artırmasız | 50 | %87,90 | – | – | – |
+| LSTM | 226 | %79,54 | %79,18 | %96,39 | 0,790 |
+| **Transformer, hastane seti** | 42 | %92,98 | **%92,37** | %98,85 | 0,923 |
+
+Rastgele tahmin: 50 kelimede %2,0, 226 kelimede %0,44, 42 kelimede %2,38.
+
+- **Transformer, LSTM'den 6 puan iyi** (50 kelime, test). Aynı zamanda en hızlı
+  model (zaman ekseninde paralel).
+- **Veri artırmanın katkısı +0,7 puan** (LSTM, 50 kelime, doğrulama).
+- **226 kelimede %79,2.** En çok karışanlar anlamca ya da biçimce yakın
+  çiftler: çekiç→acele, görmek→bakmak, ağır→hafif, dakika→doktor. 63 kelime
+  F1 ≥ 0,9 ile tanınıyor.
+- **Hatanın kaynağı nokta çıkarma değil.** Doğruluk ile kişinin el tespit
+  oranı arasındaki ilişki üç modelde de anlamlı değil (r = 0,37 / 0,48 /
+  −0,06; yalnız 6 kişi olduğu için p > 0,3). Hatalar benzer işaretlerden
+  geliyor.
+- **Kişiye göre fark var:** 50 kelime Transformer'da kişi doğruluğu
+  %87,8–96,5; signer14 bütün modellerde en zayıflardan.
+- Transformer 226 kelime eğitilmedi (Colab GPU kotası); defterde hücresi hazır.
+
+### Hastane iletişim seti (uygulamanın odağı)
+
+Uygulama, işitme engelli bir hastanın hastanede temel ihtiyacını anlatmasına
+odaklanıyor. AUTSL'nin 226 kelimesinden bu bağlama uyan 42 kelime seçildi
+(`data/labels/hastane_seti.csv`):
+
+| Kategori | Kelimeler |
+|---|---|
+| Sağlık (11) | doktor, hastane, hasta, ilaç, iğne, eczane, yara bandı, geçmiş olsun, kaza, tehlike, psikoloji |
+| Durum (7) | yorgun, üzgün, ağlamak, kötü, iyi, acıkmak, zor |
+| İhtiyaç (9) | yardım, tuvalet, içmek, yemek, yatak, yastık, telefon, beklemek, rica etmek |
+| Soru / cevap (9) | evet, hayır, tamam, olmaz, nerede, nasıl, neden, kim, yarın |
+| Kişi (4) | ben, sen, anne, baba |
+| Nezaket (2) | teşekkür, özür dilemek |
+
+"saat" bilinçli olarak dışarıda: 226 kelimede %29 oranında "doktor" sanılıyor.
+**Kısıt:** AUTSL'de "ağrı" ve vücut kısımları (baş, karın, diş...) **yok**; bu
+işaretler için yeni veri toplanması gerekir.
+
+Sonuç: test %92,37, ilk-5 %98,85. Yorgun, yatak, yastık, tuvalet, kaza
+F1 1,00; en zayıflar ben (0,71) ve ilaç (0,72). Eğitim CPU'da ~80 dakika.
+
+### Gerçek zamanlı uygulama
+
+`app/gercek_zamanli.py`, MediaPipe ve ön işlemede eğitimle **aynı
+fonksiyonları** kullanıyor (`--tutarlilik-testi` farkı 0 olarak doğruluyor).
+
+**Canlı yol, etiketli videolarla ölçüldü** (`--video-testi`): test videoları
+uygulamanın kendi koduyla baştan işlendi.
+
+| Model | Canlı yol (100 test videosu) | Resmî test |
+|---|---|---|
+| Transformer 50 | %90,0 | %92,16 |
+| Transformer hastane 42 | %92,0 | %92,37 |
+
+**Canlı kamera denemesinden öğrenilenler** (26 Kasım 2026, yeni bir
+kullanıcı, kesit kayıtları `--kesit-kaydet` ile ölçüldü):
+
+1. **Görüntü MediaPipe'a aynalanmadan verilmeli.** İlk sürüm kareyi
+   aynalıyordu; test videolarında %86 → düzeltince %90.
+2. **Kayan pencere değil, işaret kesiti.** Sürekli "son 2 saniye"
+   sınıflandırmak işaretin yarısını ya da el kaldırma geçişini
+   sınıflandırıyordu (hiç yapılmayan kelimeler çıktı). Uygulama artık el
+   kalkınca kaydı başlatıyor, el inince ya da eller 0,7 sn durunca kesitin
+   tamamını tek seferde sınıflandırıyor; eğitimdeki durumla aynı.
+3. **Kadraj en büyük etken.** Laptopa yakın oturan kullanıcıda kalça kadraj
+   dışındaydı; sol el karelerin %16'sında, sağ el %52'sinde bulundu
+   (AUTSL'de %85–95). Kullanıcı ~1,5 m geri çekilince eller %85–100 bulundu
+   ve tanıma belirgin düzeldi. Uygulama artık "GERİ ÇEKİL" uyarısı, el çizgisi
+   ve sol/sağ el göstergesi veriyor.
+4. **Ters el.** Kullanıcı bir işareti AUTSL'dekilerin tersi elle yaptı
+   (videodaki kişiyi ayna gibi taklit ederek). Kesit artık hem olduğu gibi hem
+   aynalanmış sınıflandırılıp ortalama alınıyor: test %92,37 → %92,66,
+   kullanıcının "tuvalet" kesitlerinde doğru oranı 2/6 → 4/6.
+5. **Sonuç:** hasta %96, hayır %96, evet %79, ben %75, yardım %67 ile
+   güvenilir tanındı; **tuvalet ve doktor bu kullanıcıda güvenilir değil**
+   (rica etmek, yatak, hastane ile karışıyor). Test setindeki %92 ile canlı
+   arasındaki fark kullanıcının işareti AUTSL'deki 31 kişiden farklı
+   yapmasından ve kamera koşullarından geliyor. Olası iyileştirme: kullanıcının
+   her kelimeyi 5–10 kez yaptığı örneklerle kısa ince ayar (kişiye uyarlama).
+
+Hız (laptop CPU): 12–19 kare/sn. Darboğaz MediaPipe (47–68 ms/kare); model
+6–7 ms, ön işleme 1,6 ms.
 
 ---
 
@@ -178,6 +283,9 @@ Daha fazla işçi daha hızlı değil, daha yavaş.
 
 ## Durum
 
-Boru hattının tamamı yazılı ve her parçanın kendini sınaması geçiyor. Nokta
-çıkarma sürüyor; eğitim ve değerlendirme sonuçları veri tamamlandığında
-eklenecek.
+Planın yedi adımı tamam: nokta çıkarma (36.302 video), normalizasyon, 50 ve
+226 kelime, LSTM/GRU/Transformer karşılaştırması, veri artırma (etkisi
+ölçüldü), kişi bağımsız test, gerçek zamanlı kamera uygulaması.
+
+Açık kalanlar: Transformer 226 kelime (GPU gerekli), Streamlit arayüzü
+(şu an OpenCV penceresi), kişiye uyarlama (isteğe bağlı).
