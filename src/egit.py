@@ -74,6 +74,21 @@ RAPOR_KLASOR = PROJE_KOK / "reports"
 
 # --------------------------------------------------------------- yardımcılar
 
+def sinif_listesi_oku(ad: str) -> list[int]:
+    """data/labels/{ad}_seti.csv dosyasindaki AUTSL sinif numaralarini okur.
+
+    Neden ayri dosya: kelime secimi bir tasarim karari (hangi kelime neden
+    secildi, hangi kategoride). Kodun icine gomulu bir liste yerine okunabilir
+    bir tablo olarak duruyor; tezde dogrudan tablo olarak kullanilabilir.
+    """
+    import csv
+    yol = PROJE_KOK / "data" / "labels" / f"{ad}_seti.csv"
+    if not yol.exists():
+        sys.exit(f"[hata] kelime listesi yok: {yol}")
+    with yol.open(encoding="utf-8") as f:
+        return sorted(int(r["ClassId"]) for r in csv.DictReader(f))
+
+
 def tohum_ek(tohum: int = 42) -> None:
     """Tekrar üretilebilirlik: aynı tohumla aynı sonuç.
 
@@ -252,6 +267,15 @@ def egit(arg) -> dict:
                  # RAM yeterliyse (Colab ~12 GB) bastan bellege al.
                  paket_bellege_al=getattr(arg, "paket_bellege_al", False))
 
+    # Konu odakli kelime listesi (ornek: hastane seti). "Ilk N sinif" yerine
+    # data/labels/{ad}_seti.csv dosyasindaki AUTSL numaralari kullanilir.
+    liste_adi = getattr(arg, "sinif_listesi", None)
+    if liste_adi:
+        ortak["siniflar"] = sinif_listesi_oku(liste_adi)
+        ortak.pop("sinif_sayisi", None)
+        print(f"[veri] kelime listesi '{liste_adi}': "
+              f"{len(ortak['siniflar'])} kelime")
+
     artirici = Artirici(tohum=arg.tohum) if arg.artirma else None
 
     if arg.kisi_ayir:
@@ -324,6 +348,7 @@ def egit(arg) -> dict:
     # Artirmasiz deneme ayri adla kaydedilmeli; yoksa artirmali en iyi modelin
     # (ve gecmisinin) uzerine yazar.
     etiket_eki = (f"{arg.model}_{sinif_adedi}sinif"
+                  + (f"_{liste_adi}" if liste_adi else "")
                   + ("_kisiayir" if arg.kisi_ayir else "")
                   + ("" if arg.artirma else "_artirmasiz"))
     gecmis_yol = RAPOR_KLASOR / f"{etiket_eki}_gecmis.csv"
@@ -359,6 +384,7 @@ def egit(arg) -> dict:
                 "oznitelik": oznitelik,
                 "sinif_adedi": sinif_adedi,
                 "sinif_eslem": sinif_eslem,      # 0..N-1 -> gerçek AUTSL numarası
+                "sinif_listesi": liste_adi,
                 "uzunluk": arg.uzunluk,
                 "uzunluk_yontemi": arg.uzunluk_yontemi,
                 "dropout": arg.dropout,
@@ -480,6 +506,9 @@ def main() -> None:
                         "(kişi kümeleri bu orana en yakın olacak şekilde seçilir)")
     c.add_argument("--sinif-sayisi", type=int, default=None,
                    help="Sadece ilk N sınıf (plandaki 50 kelimelik alt küme)")
+    c.add_argument("--sinif-listesi", type=str, default=None,
+                   help="Konu odakli kelime listesi: data/labels/{AD}_seti.csv "
+                        "(ornek: hastane). --sinif-sayisi yerine kullanilir")
     c.add_argument("--devir", type=int, default=40)
     c.add_argument("--yigin", type=int, default=32)
     c.add_argument("--lr", type=float, default=None,

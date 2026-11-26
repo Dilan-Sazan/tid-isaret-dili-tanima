@@ -29,9 +29,14 @@ MODELLER = PROJE_KOK / "models"
 TAM_SINIF = 226
 
 
-def etiket_adi(model: str, sinif_sayisi: int | None, artirma: bool = True) -> str:
+def etiket_adi(model: str, sinif_sayisi: int | None, artirma: bool = True,
+               sinif_listesi: str | None = None) -> str:
     """egit.py'nin dosya adlarında kullandığı etiketle aynı olmak zorunda."""
+    if sinif_listesi:
+        from egit import sinif_listesi_oku
+        sinif_sayisi = len(sinif_listesi_oku(sinif_listesi))
     return (f"{model}_{sinif_sayisi or TAM_SINIF}sinif"
+            + (f"_{sinif_listesi}" if sinif_listesi else "")
             + ("" if artirma else "_artirmasiz"))
 
 
@@ -44,7 +49,8 @@ def calistir(model: str, sinif_sayisi: int | None = 50, devir: int = 40,
     "Tümünü çalıştır" güvenli: bitmiş modeller atlanır, yarıda kalan baştan
     eğitilir. Zorla yeniden eğitmek için: yeniden=True.
     """
-    etiket = etiket_adi(model, sinif_sayisi, artirma)
+    etiket = etiket_adi(model, sinif_sayisi, artirma,
+                        ek.get("sinif_listesi"))
     isaret = RAPOR / f"{etiket}_tamam.txt"
     if isaret.exists() and not yeniden:
         s = sonuc_oku(etiket)
@@ -89,7 +95,7 @@ def calistir(model: str, sinif_sayisi: int | None = 50, devir: int = 40,
         sabir=8, uzunluk=64, uzunluk_yontemi="yeniden_ornekle",
         en_az_el_orani=0.0, artirma=artirma, isci=2, tohum=42,
         deneme=False, deneme_yigin=5, paket=True,
-        paket_bellege_al=True)
+        paket_bellege_al=True, sinif_listesi=None)
     for a, d in ek.items():
         setattr(arg, a, d)
     sonuc = egit(arg)
