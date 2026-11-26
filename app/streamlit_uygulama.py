@@ -47,6 +47,8 @@ sys.path.insert(0, str(PROJE_KOK / "src"))
 
 import gercek_zamanli as gz                                       # noqa: E402
 
+gz.arka_plan_kisitlamasini_kapat()   # pilde Windows süreci kısıyordu (bkz. fonksiyon)
+
 # ASCII etiketlerin ekranda gösterilecek Türkçe yazımı
 GORUNEN = {
     "ilac": "ilaç", "igne": "iğne", "yarabandi": "yara bandı",
@@ -149,8 +151,11 @@ def resim_html(veri: bytes, mime: str, genislik: str = "100%") -> str:
             f"style='width:{genislik};border-radius:.4rem'>")
 
 
-def kare_html(kare_bgr: np.ndarray) -> str:
-    ok, jpg = cv2.imencode(".jpg", kare_bgr, [cv2.IMWRITE_JPEG_QUALITY, 75])
+def kare_html(kare_bgr: np.ndarray, genislik: int = 560) -> str:
+    h, w = kare_bgr.shape[:2]
+    if w > genislik:                        # ekrana küçük gönder; tanıma tam çözünürlükte
+        kare_bgr = cv2.resize(kare_bgr, (genislik, int(h * genislik / w)))
+    ok, jpg = cv2.imencode(".jpg", kare_bgr, [cv2.IMWRITE_JPEG_QUALITY, 65])
     return resim_html(jpg.tobytes(), "image/jpeg")
 
 
@@ -381,7 +386,8 @@ with sekme_canli:
                           f"program (Zoom, Teams, kamera uygulaması) kamerayı "
                           f"kullanıyor olabilir; kapatıp anahtarı yeniden aç.")
             st.stop()
-        t0, kare_say, son_panel = time.perf_counter(), 0, 0.0
+        t0, kare_say, son_panel, son_kare = time.perf_counter(), 0, 0.0, 0.0
+        olcum = {"mediapipe": 0.0, "gosterim": 0.0, "kare": 0, "t": time.perf_counter()}
         try:
             with gz.mp_holistic.Holistic(static_image_mode=False, model_complexity=1,
                                          smooth_landmarks=True,
@@ -397,7 +403,10 @@ with sekme_canli:
                         break
                     rgb = cv2.cvtColor(kare, cv2.COLOR_BGR2RGB)
                     rgb.flags.writeable = False
+                    t_mp = time.perf_counter()
                     sonuc = holistic.process(rgb)
+                    olcum["mediapipe"] += time.perf_counter() - t_mp
+                    olcum["kare"] += 1
                     kare_say += 1
                     olay = tanici.adim(gz.kareyi_cevir(sonuc, yuz_ind),
                                        time.perf_counter())
@@ -419,8 +428,24 @@ with sekme_canli:
                         if kesin:
                             ss.cumle = (ss.cumle + [ilk3[0][0]])[-8:]
 
-                    gz.iskelet_ve_ayna(kare, sonuc, el_alt_sinir, iskelet, ayna=True)
-                    goruntu.markdown(kare_html(kare), unsafe_allow_html=True)
+                    # Görüntüyü ekrana saniyede en fazla ~10 kez gönder. Her kareyi
+                    # göndermek tarayıcıyı boğuyordu: ölçülen FPS 2,4'e düştü ve
+                    # bir "ben" işaretinden 6-15 kare kaldı (AUTSL'de ~60).
+                    # Tanıma yine HER kareyi işliyor; sadece çizim seyreltiliyor.
+                    t_g = time.perf_counter()
+                    if t_g - son_kare >= 0.1:
+                        gz.iskelet_ve_ayna(kare, sonuc, el_alt_sinir, iskelet, ayna=True)
+                        goruntu.markdown(kare_html(kare), unsafe_allow_html=True)
+                        son_kare = t_g
+                    olcum["gosterim"] += time.perf_counter() - t_g
+                    if time.perf_counter() - olcum["t"] > 5:
+                        n = max(olcum["kare"], 1)
+                        gecen = time.perf_counter() - olcum["t"]
+                        print(f"[st-hiz] FPS {n/gecen:.1f}  mediapipe "
+                              f"{olcum['mediapipe']/n*1000:.0f} ms/kare  gosterim "
+                              f"{olcum['gosterim']/n*1000:.0f} ms/kare", flush=True)
+                        olcum.update(mediapipe=0.0, gosterim=0.0, kare=0,
+                                     t=time.perf_counter())
                     if not gz.kadraj_uygun(sonuc):
                         uyari.warning("⬅️ **Geri çekil**: belin görüntüde olsun. "
                                       "Yakın durunca ellerin kayboluyor.")

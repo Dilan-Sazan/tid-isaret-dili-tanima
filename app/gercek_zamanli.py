@@ -95,6 +95,44 @@ mp_stil = mp.solutions.drawing_styles
 VUCUT_SAYISI, EL_SAYISI, YUZ_SAYISI = 33, 21, 468
 
 
+# --------------------------------------------------------------- Windows hız kısıtlaması
+
+def arka_plan_kisitlamasini_kapat() -> bool:
+    """Windows'un bu süreci "verimlilik modu"na (EcoQoS) almasını engeller.
+
+    Neden: Streamlit arayüzünde tanıma, penceresi olmayan bir Python
+    sürecinde çalışıyor; önde tarayıcı var. Pilde ve "Dengeli" güç planında
+    Windows 11 bu süreci arka plan işi sayıp kıstı: ölçülen MediaPipe süresi
+    40-50 ms/kare'den 250-950 ms/kare'ye çıktı, FPS 18-22'den 1-3'e düştü ve
+    bir işaretten 5-15 kare kaldı. OpenCV penceresi önde olduğu için bu
+    sorun orada görülmedi. SetProcessInformation(ProcessPowerThrottling)
+    yönetici izni gerektirmiyor. Windows dışında hiçbir şey yapmaz.
+    """
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    class _GucDurumu(ctypes.Structure):
+        _fields_ = [("Version", wintypes.ULONG), ("ControlMask", wintypes.ULONG),
+                    ("StateMask", wintypes.ULONG)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    # Türler açıkça verilmeli: 64 bitte süreç tanıtıcısı (-1) int'e sığmıyor
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.SetProcessInformation.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                          ctypes.c_void_p, wintypes.DWORD]
+    k32.SetProcessInformation.restype = wintypes.BOOL
+    k32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    surec = k32.GetCurrentProcess()
+    # ControlMask=EXECUTION_SPEED(1), StateMask=0 -> kısıtlama KAPALI
+    durum = _GucDurumu(1, 0x1, 0x0)
+    ok = bool(k32.SetProcessInformation(surec, 4,      # 4 = ProcessPowerThrottling
+                                        ctypes.byref(durum), ctypes.sizeof(durum)))
+    k32.SetPriorityClass(surec, 0x8000)                # ABOVE_NORMAL_PRIORITY_CLASS
+    return ok
+
+
 # --------------------------------------------------------------- ön işleme
 
 def dudak_indeksleri() -> list[int]:
@@ -944,6 +982,7 @@ def main() -> None:
         video_testi(arg)
         return
 
+    arka_plan_kisitlamasini_kapat()
     s = calistir_kesit(arg) if arg.mod == "kesit" else calistir(arg)
     print("\n" + "=" * 60)
     print("HIZ ÖLÇÜMÜ")
