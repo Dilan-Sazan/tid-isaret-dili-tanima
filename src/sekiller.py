@@ -85,11 +85,12 @@ def model_karsilastirma() -> None:
     """Kişi bağımsız test doğruluğu (tek seri: tek renk, değer etiketli)."""
     satir = [("Transformer\n50 kelime", "transformer_50sinif"),
              ("LSTM\n50 kelime", "lstm_50sinif"),
+             ("Transformer\n226 kelime", "transformer_226sinif"),
              ("LSTM\n226 kelime", "lstm_226sinif"),
              ("Transformer\nhastane (42)", "transformer_42sinif_hastane")]
     adlar = [a for a, _ in satir]
     deger = [ozet_oku(e)["dogruluk"] * 100 for _, e in satir]
-    fig, ax = plt.subplots(figsize=(6.4, 3.4))
+    fig, ax = plt.subplots(figsize=(7.2, 3.4))
     cubuk = ax.bar(adlar, deger, color=MAVI, width=0.55)
     for c, v in zip(cubuk, deger):
         ax.text(c.get_x() + c.get_width() / 2, v + 1.5, yuzde(v),

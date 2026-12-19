@@ -19,7 +19,7 @@ numaraları öneridir; üniversitenin tez yazım kılavuzundaki sıra ve başlı
   problem (işitme engelli bireylerin hastanede iletişimi), yöntem (MediaPipe
   iskelet noktaları + Transformer), veri (AUTSL, 226 işaret, 43 kişi, kişi
   bağımsız), ana sonuç (**42 kelimelik hastane setinde kişi bağımsız test
-  %92,37**, 50 kelimede %92,16, 226 kelimede LSTM %79,18), uygulama
+  %92,37**, 50 kelimede %92,16, 226 kelimede Transformer %91,39, LSTM %79,18), uygulama
   (Streamlit, CPU'da 15–20 kare/sn).
 - **Anahtar kelimeler:** Türk İşaret Dili, işaret dili tanıma, MediaPipe,
   Transformer, LSTM, kişi bağımsız değerlendirme, gerçek zamanlı.
@@ -179,11 +179,13 @@ bayrakları → 64 kareye yeniden örnekleme → model → sınıf.
   | GRU | 50 | %89,13 | – | – | – |
   | LSTM | 50 | %88,62 | %86,01 | %99,03 | 0,861 |
   | LSTM (artırmasız) | 50 | %87,90 | – | – | – |
+  | Transformer | 226 | %91,44 | %91,39 | %98,66 | 0,912 |
   | LSTM | 226 | %79,54 | %79,18 | %96,39 | 0,790 |
   | Transformer (hastane) | 42 | %92,98 | %92,37 | %98,85 | 0,923 |
 
 - **Yorumlar:**
-  - Transformer LSTM'den 6 puan iyi (50 kelime test); aynı zamanda en hızlı.
+  - Transformer LSTM'den 6 puan iyi (50 kelime test), 226 kelimede **12 puan**
+    (%91,39 / %79,18): kelime arttıkça fark büyüyor. Aynı zamanda en hızlı.
   - Artırmanın katkısı +0,7 puan (doğrulama).
   - Doğrulama–test farkı küçük (ör. 226'da %79,54 / %79,18): genelleme iyi.
   - 226 kelimede en çok karışanlar anlamca/biçimce yakın çiftler:
@@ -205,8 +207,9 @@ bayrakları → 64 kareye yeniden örnekleme → model → sınıf.
 - 🖼️ ⚠️ **Şekil 5.4 — Öğrenme eğrileri** (devir–doğruluk, üç model aynı
   grafikte): veri `reports/*_gecmis.csv`, grafik henüz yok.
 
-❓ "Transformer 226'da neden yok?" → Colab GPU kotası; kodu hazır, gelecek
-çalışma. (Mümkünse teslimden önce eğit.)
+❓ "Fark neden 226 kelimede büyüyor?" → Hazırlıklı ol: sınıf arttıkça benzer
+işaret çiftleri artıyor; dikkat mekanizması dizinin her karesini birbiriyle
+karşılaştırabiliyor. Bu bir yorum, ayrıca sınanmadı; öyle söyle.
 
 ---
 
@@ -251,7 +254,6 @@ Dürüstçe ve ölçümle anlat; jüri bunu takdir eder.
 - İzole kelime: cümle/dilbilgisi yok; kelime dizisi "cümle" değil.
 - Nokta çıkarıcıya bağımlılık: el yüze yakınken ya da küçükken kayboluyor.
 - Değerlendirme: 6 test kişisi; kişi bazında istatistik zayıf.
-- Transformer 226 eğitilmedi.
 
 ---
 
@@ -261,7 +263,7 @@ Dürüstçe ve ölçümle anlat; jüri bunu takdir eder.
 - Gelecek çalışmalar:
   - Kişiye uyarlama (kullanıcının her kelimeden 5–10 örneğiyle ince ayar).
   - Ağrı/vücut kısmı işaretleri için veri toplama.
-  - Transformer 226 kelime; daha büyük modeller, derinlik.
+  - Daha büyük modeller, derinlik.
   - Sürekli işaret dili (segmentasyon).
   - Mobil cihaz.
 

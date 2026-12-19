@@ -129,6 +129,7 @@ F1, kişi bazında doğruluk, en çok karışan çiftler, karmaşıklık matrisi
 | GRU | 50 | %89,13 | – | – | – |
 | LSTM | 50 | %88,62 | %86,01 | %99,03 | 0,861 |
 | LSTM, artırmasız | 50 | %87,90 | – | – | – |
+| **Transformer** | 226 | %91,44 | **%91,39** | %98,66 | 0,912 |
 | LSTM | 226 | %79,54 | %79,18 | %96,39 | 0,790 |
 | **Transformer, hastane seti** | 42 | %92,98 | **%92,37** | %98,85 | 0,923 |
 
@@ -137,16 +138,19 @@ Rastgele tahmin: 50 kelimede %2,0, 226 kelimede %0,44, 42 kelimede %2,38.
 - **Transformer, LSTM'den 6 puan iyi** (50 kelime, test). Aynı zamanda en hızlı
   model (zaman ekseninde paralel).
 - **Veri artırmanın katkısı +0,7 puan** (LSTM, 50 kelime, doğrulama).
-- **226 kelimede %79,2.** En çok karışanlar anlamca ya da biçimce yakın
-  çiftler: çekiç→acele, görmek→bakmak, ağır→hafif, dakika→doktor. 63 kelime
-  F1 ≥ 0,9 ile tanınıyor.
+- **226 kelimede fark büyüyor: Transformer %91,39, LSTM %79,18 (+12,2 puan;
+  50 kelimede +6,2).** Transformer LSTM'in test hatalarının %59'unu gideriyor.
+  En çok karışanlar biçimce yakın işaretler: Transformer'da ağır→hafif (%47),
+  okul→çorba, oruç→okul, ocak→terazi; LSTM'de çekiç→acele, görmek→bakmak,
+  ağır→hafif, dakika→doktor. Transformer'da en zayıflar dakika ve ağır
+  (F1 0,55), doktor ve okul (0,62).
 - **Hatanın kaynağı nokta çıkarma değil.** Doğruluk ile kişinin el tespit
-  oranı arasındaki ilişki üç modelde de anlamlı değil (r = 0,37 / 0,48 /
-  −0,06; yalnız 6 kişi olduğu için p > 0,3). Hatalar benzer işaretlerden
+  oranı arasındaki ilişki modellerin hiçbirinde anlamlı değil (r = 0,37 / 0,48 /
+  −0,06; Transformer 226'da −0,25; yalnız 6 kişi olduğu için zayıf kanıt). Hatalar benzer işaretlerden
   geliyor.
 - **Kişiye göre fark var:** 50 kelime Transformer'da kişi doğruluğu
   %87,8–96,5; signer14 bütün modellerde en zayıflardan.
-- Transformer 226 kelime eğitilmedi (Colab GPU kotası); defterde hücresi hazır.
+- Transformer 226'da kişi doğruluğu %89,1–93,5 (en düşük signer30).
 
 ### Hastane iletişim seti (uygulamanın odağı)
 
@@ -332,5 +336,4 @@ Planın yedi adımı tamam: nokta çıkarma (36.302 video), normalizasyon, 50 ve
 Uygulama: Streamlit arayüzü (canlı tanıma, kelime örnekleri, sonuçlar,
 sesli okuma) ve 42 kelimelik hastane iletişim seti.
 
-Açık kalanlar: Transformer 226 kelime (GPU gerekli, defterde hücresi hazır),
-kişiye uyarlama (isteğe bağlı), tez metni.
+Açık kalanlar: kişiye uyarlama (isteğe bağlı), tez metni.
