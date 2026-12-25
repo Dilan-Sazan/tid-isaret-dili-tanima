@@ -39,3 +39,7 @@ reports/canli_kesitler_st/
 # Canli deneme ve sunucu gunlukleri
 reports/*_gunluk.txt
 reports/yedek/
+
+# Okul numarali resmi rapor yalnizca yerelde kalir (depo herkese acik)
+docs/BitirmeRaporu_DilanSazan_*.docx
+docs/~$*
